@@ -18,7 +18,6 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
   bool _isLoading = false;
 
-  // List of major banks for autocomplete
   static const List<String> _bankOptions = [
     'HDFC Bank',
     'ICICI Bank',
@@ -28,17 +27,6 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
     'IndusInd Bank',
     'Yes Bank',
     'Punjab National Bank (PNB)',
-    'Bank of Baroda',
-    'Bank of India',
-    'Union Bank of India',
-    'Canara Bank',
-    'IDFC First Bank',
-    'Federal Bank',
-    'Indian Bank',
-    'Central Bank of India',
-    'IDBI Bank',
-    'Bandhan Bank',
-    'RBL Bank',
   ];
 
   @override
@@ -62,17 +50,15 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       _accountNumberController.text = data['accountNumber'] ?? '';
       _ifscController.text = data['ifscCode'] ?? '';
       _bankNameController.text = data['bankName'] ?? '';
-      setState(() {}); // Refresh UI
+      setState(() {});
     }
   }
 
   Future<void> _saveDetails() async {
     if (!_formKey.currentState!.validate()) return;
-
-    String finalBankName = _bankNameController.text.trim();
-    if (finalBankName.isEmpty) {
+    if (_bankNameController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Please select or enter a Bank Name")),
+        const SnackBar(content: Text("Please select a Bank Name")),
       );
       return;
     }
@@ -81,17 +67,15 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
     try {
       final user = FirebaseAuth.instance.currentUser;
-      if (user == null) return;
-
       await FirebaseFirestore.instance
           .collection('agents')
-          .doc(user.uid)
+          .doc(user!.uid)
           .update({
             'bankDetails': {
               'holderName': _holderNameController.text.trim(),
               'accountNumber': _accountNumberController.text.trim(),
               'ifscCode': _ifscController.text.trim().toUpperCase(),
-              'bankName': finalBankName,
+              'bankName': _bankNameController.text.trim(),
               'updatedAt': FieldValue.serverTimestamp(),
             },
           });
@@ -99,21 +83,17 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text("Bank details saved successfully!"),
+            content: Text("Bank details saved!"),
             backgroundColor: Colors.green,
           ),
         );
         Navigator.pop(context);
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text("Error saving details: $e"),
-            backgroundColor: Colors.red,
-          ),
+          SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red),
         );
-      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -121,136 +101,138 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF4F7FC);
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
+      backgroundColor: bgColor,
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           "Bank Details",
-          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+          style: TextStyle(
+            color: textColor,
+            fontWeight: FontWeight.w800,
+            fontSize: 18,
+          ),
         ),
-        backgroundColor: Colors.white,
+        backgroundColor: Colors.transparent,
         elevation: 0,
+        centerTitle: true,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: textColor,
+            size: 20,
+          ),
           onPressed: () => Navigator.pop(context),
         ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(24),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 "Payout Information",
                 style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: textColor,
                 ),
               ),
-              const SizedBox(height: 8),
-              const Text(
-                "Enter your bank account details to receive earnings.",
-                style: TextStyle(color: Colors.grey),
-              ),
-              const SizedBox(height: 24),
-
-              // 1. Bank Name Autocomplete
-              const Text(
-                "Bank Name",
+              const SizedBox(height: 6),
+              Text(
+                "Enter your account details to receive your automated wallet withdrawals.",
                 style: TextStyle(
-                  fontWeight: FontWeight.bold, // Bold
-                  fontSize: 14,
-                  color: Colors.black, // Proper Black
+                  color: subTextColor,
+                  fontSize: 13,
+                  height: 1.4,
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 30),
+
+              _buildInputLabel("Bank Name", textColor),
               Autocomplete<String>(
                 optionsBuilder: (TextEditingValue textEditingValue) {
-                  if (textEditingValue.text == '') {
+                  if (textEditingValue.text == '')
                     return const Iterable<String>.empty();
-                  }
-                  return _bankOptions.where((String option) {
-                    return option.toLowerCase().contains(
+                  return _bankOptions.where(
+                    (String option) => option.toLowerCase().contains(
                       textEditingValue.text.toLowerCase(),
-                    );
-                  });
+                    ),
+                  );
                 },
-                onSelected: (String selection) {
-                  _bankNameController.text = selection;
-                },
+                onSelected: (String selection) =>
+                    _bankNameController.text = selection,
                 fieldViewBuilder:
-                    (
-                      context,
-                      textEditingController,
-                      focusNode,
-                      onFieldSubmitted,
-                    ) {
+                    (context, controller, focusNode, onFieldSubmitted) {
                       if (_bankNameController.text.isNotEmpty &&
-                          textEditingController.text.isEmpty) {
-                        textEditingController.text = _bankNameController.text;
+                          controller.text.isEmpty) {
+                        controller.text = _bankNameController.text;
                       }
-
                       return TextFormField(
-                        controller: textEditingController,
+                        controller: controller,
                         focusNode: focusNode,
                         onChanged: (val) => _bankNameController.text = val,
-                        style: const TextStyle(
-                          color: Colors.black,
-                          fontWeight: FontWeight.w500,
+                        style: TextStyle(
+                          color: textColor,
+                          fontWeight: FontWeight.w600,
                         ),
-                        decoration: InputDecoration(
-                          hintText: "Search bank (e.g. HDFC)",
-                          prefixIcon: const Icon(
-                            Icons.account_balance,
-                            color: Colors.grey,
-                          ),
-                          filled: true,
-                          fillColor: Colors.white,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: Colors.grey.shade300),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: Colors.grey.shade300),
-                          ),
+                        decoration: _inputDecoration(
+                          isDark,
+                          "Search bank (e.g. HDFC)",
+                          Icons.account_balance_rounded,
                         ),
-                        validator: (val) =>
-                            val!.isEmpty ? "Bank Name is required" : null,
+                        validator: (val) => val!.isEmpty ? "Required" : null,
                       );
                     },
               ),
               const SizedBox(height: 20),
 
-              // 2. Account Holder Name
-              _buildTextField(
+              _buildInputLabel("Account Holder Name", textColor),
+              TextFormField(
                 controller: _holderNameController,
-                label: "Account Holder Name",
-                hint: "Name as per passbook",
-                icon: Icons.person,
+                style: TextStyle(color: textColor, fontWeight: FontWeight.w600),
+                textCapitalization: TextCapitalization.words,
+                decoration: _inputDecoration(
+                  isDark,
+                  "Name as per passbook",
+                  Icons.person_rounded,
+                ),
+                validator: (val) => val!.isEmpty ? "Required" : null,
               ),
               const SizedBox(height: 20),
 
-              // 3. Account Number
-              _buildTextField(
+              _buildInputLabel("Account Number", textColor),
+              TextFormField(
                 controller: _accountNumberController,
-                label: "Account Number",
-                hint: "Enter account number",
-                icon: Icons.numbers,
                 keyboardType: TextInputType.number,
+                style: TextStyle(color: textColor, fontWeight: FontWeight.w600),
+                decoration: _inputDecoration(
+                  isDark,
+                  "Enter account number",
+                  Icons.numbers_rounded,
+                ),
+                validator: (val) => val!.isEmpty ? "Required" : null,
               ),
               const SizedBox(height: 20),
 
-              // 4. IFSC Code
-              _buildTextField(
+              _buildInputLabel("IFSC Code", textColor),
+              TextFormField(
                 controller: _ifscController,
-                label: "IFSC Code",
-                hint: "e.g. SBIN0001234",
-                icon: Icons.qr_code,
-                isCapitalized: true,
+                textCapitalization: TextCapitalization.characters,
+                style: TextStyle(color: textColor, fontWeight: FontWeight.w600),
+                decoration: _inputDecoration(
+                  isDark,
+                  "e.g. SBIN0001234",
+                  Icons.qr_code_rounded,
+                ),
+                validator: (val) => val!.isEmpty ? "Required" : null,
               ),
 
               const SizedBox(height: 40),
@@ -261,19 +243,28 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
                 child: ElevatedButton(
                   onPressed: _isLoading ? null : _saveDetails,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue,
+                    backgroundColor: theme.primaryColor,
+                    foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                     ),
+                    elevation: 0,
                   ),
                   child: _isLoading
-                      ? const CircularProgressIndicator(color: Colors.white)
+                      ? const SizedBox(
+                          height: 24,
+                          width: 24,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2.5,
+                          ),
+                        )
                       : const Text(
                           "Save Bank Details",
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                            letterSpacing: 0.5,
                           ),
                         ),
                 ),
@@ -285,58 +276,50 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
     );
   }
 
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String label,
-    required String hint,
-    required IconData icon,
-    TextInputType keyboardType = TextInputType.text,
-    bool isCapitalized = false,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold, // Bold
-            fontSize: 14,
-            color: Colors.black, // Proper Black
-          ),
+  Widget _buildInputLabel(String text, Color textColor) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, left: 4),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+          fontSize: 13,
+          color: textColor,
         ),
-        const SizedBox(height: 8),
-        TextFormField(
-          controller: controller,
-          keyboardType: keyboardType,
-          style: const TextStyle(
-            color: Colors.black,
-            fontWeight: FontWeight.w500,
-          ), // Input Text Color
-          textCapitalization: isCapitalized
-              ? TextCapitalization.characters
-              : TextCapitalization.words,
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: TextStyle(color: Colors.grey.shade400),
-            prefixIcon: Icon(icon, color: Colors.grey),
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.grey.shade300),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.grey.shade300),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Colors.blue, width: 2),
-            ),
-          ),
-          validator: (val) => val!.isEmpty ? "$label is required" : null,
-        ),
-      ],
+      ),
+    );
+  }
+
+  InputDecoration _inputDecoration(bool isDark, String hint, IconData icon) {
+    final fillColor = isDark ? const Color(0xFF2A2A2A) : Colors.white;
+    final borderColor = isDark ? Colors.white10 : Colors.grey.shade300;
+
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(
+        color: isDark ? Colors.grey[500] : Colors.grey.shade400,
+        fontSize: 14,
+      ),
+      prefixIcon: Icon(
+        icon,
+        color: isDark ? Colors.grey[400] : Colors.grey,
+        size: 22,
+      ),
+      filled: true,
+      fillColor: fillColor,
+      contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: borderColor),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: borderColor),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: Colors.blueAccent, width: 2),
+      ),
     );
   }
 }

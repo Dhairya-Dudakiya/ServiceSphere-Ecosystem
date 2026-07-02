@@ -23,6 +23,7 @@ dependencies:
   razorpay_flutter: 1.4.0
   cloud_functions: ^6.0.5
   pinput: ^3.0.1
+  firebase_messaging: ^16.3.0
 
 dev_dependencies:
   flutter_test:

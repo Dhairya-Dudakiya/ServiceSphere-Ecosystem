@@ -13,34 +13,6 @@ class _VerificationScreenState extends State<VerificationScreen> {
   final _idController = TextEditingController();
   String _selectedIdType = 'Aadhar Card';
   bool _isLoading = false;
-  bool _isSubmitted = false;
-
-  // Theme Constants
-  static const Color kMainText = Color(0xFF111827);
-  static const Color kSecondaryText = Color(0xFF6B7280);
-  static const Color kBorderColor = Color(0xFFE5E7EB);
-
-  @override
-  void initState() {
-    super.initState();
-    _checkStatus();
-  }
-
-  Future<void> _checkStatus() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-
-    final doc = await FirebaseFirestore.instance
-        .collection('agents')
-        .doc(user.uid)
-        .get();
-
-    if (doc.exists && doc.data()!.containsKey('verificationSubmitted')) {
-      if (mounted) {
-        setState(() => _isSubmitted = doc.data()!['verificationSubmitted']);
-      }
-    }
-  }
 
   Future<void> _submitVerification() async {
     if (_idController.text.isEmpty) {
@@ -54,11 +26,9 @@ class _VerificationScreenState extends State<VerificationScreen> {
 
     try {
       final user = FirebaseAuth.instance.currentUser;
-      if (user == null) return;
-
       await FirebaseFirestore.instance
           .collection('agents')
-          .doc(user.uid)
+          .doc(user!.uid)
           .update({
             'verificationDocType': _selectedIdType,
             'verificationDocNumber': _idController.text.trim(),
@@ -66,14 +36,11 @@ class _VerificationScreenState extends State<VerificationScreen> {
             'verificationStatus': 'pending_review',
             'submittedAt': FieldValue.serverTimestamp(),
           });
-
-      if (mounted) setState(() => _isSubmitted = true);
     } catch (e) {
-      if (mounted) {
+      if (mounted)
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -81,45 +48,125 @@ class _VerificationScreenState extends State<VerificationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF4F7FC);
+    final cardColor = isDark ? const Color(0xFF2A2A2A) : Colors.white;
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
+
+    final user = FirebaseAuth.instance.currentUser;
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF9FAFB),
+      backgroundColor: bgColor,
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           "Verification Center",
           style: TextStyle(
-            color: kMainText,
-            fontWeight: FontWeight.w700,
+            color: textColor,
+            fontWeight: FontWeight.w800,
             fontSize: 18,
           ),
         ),
         centerTitle: true,
         elevation: 0,
-        backgroundColor: const Color(0xFFF9FAFB),
-        iconTheme: const IconThemeData(color: kMainText),
-      ),
-      // Fix: Use LayoutBuilder/Scroll to prevent keyboard overflow
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: _isSubmitted ? _buildSubmittedView() : _buildFormView(),
+        backgroundColor: Colors.transparent,
+        leading: IconButton(
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: textColor,
+            size: 20,
+          ),
+          onPressed: () => Navigator.pop(context),
         ),
       ),
+      body: user == null
+          ? const Center(child: Text("Please log in"))
+          : StreamBuilder<DocumentSnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('agents')
+                  .doc(user.uid)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                if (!snapshot.hasData || !snapshot.data!.exists) {
+                  return Center(
+                    child: Text(
+                      "Profile not found",
+                      style: TextStyle(color: textColor),
+                    ),
+                  );
+                }
+
+                final data = snapshot.data!.data() as Map<String, dynamic>;
+                final bool isVerified = data['isVerified'] ?? false;
+                final bool isSubmitted = data['verificationSubmitted'] ?? false;
+                final String status = data['verificationStatus'] ?? '';
+
+                return SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: _buildCurrentView(
+                      isVerified,
+                      isSubmitted,
+                      status,
+                      theme,
+                      cardColor,
+                      textColor,
+                      subTextColor!,
+                      isDark,
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 
-  Widget _buildSubmittedView() {
+  // --- DYNAMIC VIEW ROUTER ---
+  Widget _buildCurrentView(
+    bool isVerified,
+    bool isSubmitted,
+    String status,
+    ThemeData theme,
+    Color cardColor,
+    Color textColor,
+    Color subTextColor,
+    bool isDark,
+  ) {
+    if (isVerified || status == 'verified') {
+      return _buildApprovedView(cardColor, textColor, subTextColor, isDark);
+    } else if (isSubmitted || status == 'pending_review') {
+      return _buildPendingView(cardColor, textColor, subTextColor, isDark);
+    } else {
+      // If rejected, Admin HQ sets isSubmitted to false, automatically dropping them back to this form to retry!
+      return _buildFormView(theme, cardColor, textColor, subTextColor, isDark);
+    }
+  }
+
+  // --- STATE 1: APPROVED VIEW ---
+  Widget _buildApprovedView(
+    Color cardColor,
+    Color textColor,
+    Color subTextColor,
+    bool isDark,
+  ) {
     return Center(
       child: SingleChildScrollView(
         child: Container(
           padding: const EdgeInsets.all(32),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
+            color: cardColor,
+            borderRadius: BorderRadius.circular(24),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.04),
+                color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
                 blurRadius: 20,
-                offset: const Offset(0, 4),
+                offset: const Offset(0, 10),
               ),
             ],
           ),
@@ -128,37 +175,125 @@ class _VerificationScreenState extends State<VerificationScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: Colors.green.withOpacity(0.1),
+                  color: Colors.green.withOpacity(0.15),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
-                  Icons.check_circle_rounded,
+                  Icons.verified_rounded,
                   size: 64,
                   color: Colors.green,
                 ),
               ),
               const SizedBox(height: 24),
-              const Text(
+              Text(
+                "Verification Approved",
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: textColor,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                "Your identity has been verified. You are now a trusted ServiceSphere Agent.",
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: subTextColor,
+                  height: 1.5,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(height: 32),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.green.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.green.withOpacity(0.2)),
+                ),
+                child: const Text(
+                  "Status: Fully Verified",
+                  style: TextStyle(
+                    color: Colors.green,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // --- STATE 2: PENDING VIEW ---
+  Widget _buildPendingView(
+    Color cardColor,
+    Color textColor,
+    Color subTextColor,
+    bool isDark,
+  ) {
+    return Center(
+      child: SingleChildScrollView(
+        child: Container(
+          padding: const EdgeInsets.all(32),
+          decoration: BoxDecoration(
+            color: cardColor,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
+                blurRadius: 20,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withOpacity(0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.hourglass_empty_rounded,
+                  size: 64,
+                  color: Colors.orange,
+                ),
+              ),
+              const SizedBox(height: 24),
+              Text(
                 "Documents Submitted",
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w800,
-                  color: kMainText,
+                  color: textColor,
                 ),
               ),
-              const SizedBox(height: 8),
-              const Text(
+              const SizedBox(height: 12),
+              Text(
                 "Our compliance team is currently\nreviewing your documents.",
                 textAlign: TextAlign.center,
-                style: TextStyle(color: kSecondaryText, height: 1.5),
+                style: TextStyle(
+                  color: subTextColor,
+                  height: 1.5,
+                  fontSize: 14,
+                ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 32),
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
+                  horizontal: 20,
+                  vertical: 12,
                 ),
                 decoration: BoxDecoration(
                   color: Colors.orange.withOpacity(0.1),
@@ -166,7 +301,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
                   border: Border.all(color: Colors.orange.withOpacity(0.2)),
                 ),
                 child: const Text(
-                  "Current Status: Pending Review",
+                  "Status: Pending Review",
                   style: TextStyle(
                     color: Colors.orange,
                     fontWeight: FontWeight.bold,
@@ -181,9 +316,16 @@ class _VerificationScreenState extends State<VerificationScreen> {
     );
   }
 
-  // Uses CustomScrollView with SliverFillRemaining to stick button to bottom
-  // but allow scrolling when keyboard is open.
-  Widget _buildFormView() {
+  // --- STATE 3: FORM VIEW ---
+  Widget _buildFormView(
+    ThemeData theme,
+    Color cardColor,
+    Color textColor,
+    Color subTextColor,
+    bool isDark,
+  ) {
+    final borderColor = isDark ? Colors.white10 : Colors.grey.shade300;
+
     return CustomScrollView(
       slivers: [
         SliverFillRemaining(
@@ -192,130 +334,123 @@ class _VerificationScreenState extends State<VerificationScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: 10),
-              const Text(
+              Text(
                 "Government Identification",
                 style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: kMainText,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: textColor,
                 ),
               ),
               const SizedBox(height: 8),
-              const Text(
+              Text(
                 "Please select the ID type and enter the document number below.",
-                style: TextStyle(color: kSecondaryText, fontSize: 13),
-              ),
-              const SizedBox(height: 24),
-
-              // ID Type Dropdown
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.02),
-                      blurRadius: 5,
-                    ),
-                  ],
+                style: TextStyle(
+                  color: subTextColor,
+                  fontSize: 14,
+                  height: 1.4,
                 ),
-                child: DropdownButtonFormField<String>(
-                  value: _selectedIdType,
-                  isExpanded: true, // Prevents overflow
-                  dropdownColor: Colors.white, // FIX: Forces white background
-                  icon: const Icon(
-                    Icons.keyboard_arrow_down,
-                    color: kSecondaryText,
+              ),
+              const SizedBox(height: 30),
+
+              DropdownButtonFormField<String>(
+                value: _selectedIdType,
+                isExpanded: true,
+                dropdownColor: cardColor,
+                icon: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: subTextColor,
+                ),
+                style: TextStyle(
+                  color: textColor,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 15,
+                ),
+                items:
+                    ['Aadhar Card', 'PAN Card', 'Driving License', 'Passport']
+                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                        .toList(),
+                onChanged: (val) => setState(() => _selectedIdType = val!),
+                decoration: InputDecoration(
+                  labelText: "Document Type",
+                  labelStyle: TextStyle(color: subTextColor),
+                  filled: true,
+                  fillColor: cardColor,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: borderColor),
                   ),
-                  style: const TextStyle(
-                    color: kMainText,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: borderColor),
                   ),
-                  items:
-                      ['Aadhar Card', 'PAN Card', 'Driving License', 'Passport']
-                          .map(
-                            (e) => DropdownMenuItem(value: e, child: Text(e)),
-                          )
-                          .toList(),
-                  onChanged: (val) => setState(() => _selectedIdType = val!),
-                  decoration: const InputDecoration(
-                    labelText: "Document Type",
-                    labelStyle: TextStyle(color: kSecondaryText),
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 16,
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(
+                      color: Colors.blueAccent,
+                      width: 2,
                     ),
-                    border: InputBorder
-                        .none, // Removed inner border for cleaner look
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
                   ),
                 ),
               ),
               const SizedBox(height: 20),
 
-              // ID Number Input
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.02),
-                      blurRadius: 5,
-                    ),
-                  ],
+              TextFormField(
+                controller: _idController,
+                textCapitalization: TextCapitalization.characters,
+                style: TextStyle(
+                  color: textColor,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 15,
                 ),
-                child: TextFormField(
-                  controller: _idController,
-                  textCapitalization:
-                      TextCapitalization.characters, // Auto CAPS for IDs
-                  style: const TextStyle(
-                    color: kMainText,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
+                decoration: InputDecoration(
+                  labelText: "Document Number",
+                  labelStyle: TextStyle(color: subTextColor),
+                  hintText: "e.g. ABCD1234E",
+                  hintStyle: TextStyle(color: subTextColor.withOpacity(0.5)),
+                  filled: true,
+                  fillColor: cardColor,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: borderColor),
                   ),
-                  decoration: InputDecoration(
-                    labelText: "Document Number",
-                    labelStyle: const TextStyle(color: kSecondaryText),
-                    hintText: "e.g. ABCD1234E",
-                    hintStyle: TextStyle(
-                      color: kSecondaryText.withOpacity(0.5),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: borderColor),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(
+                      color: Colors.blueAccent,
+                      width: 2,
                     ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 16,
-                    ),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
                   ),
                 ),
               ),
 
-              const Spacer(), // Pushes button to bottom
+              const Spacer(),
 
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
+                height: 56,
                 child: ElevatedButton(
                   onPressed: _isLoading ? null : _submitVerification,
                   style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    backgroundColor: kMainText,
+                    backgroundColor: theme.primaryColor,
+                    foregroundColor: Colors.white,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                     ),
                   ),
                   child: _isLoading
                       ? const SizedBox(
-                          height: 20,
-                          width: 20,
+                          height: 24,
+                          width: 24,
                           child: CircularProgressIndicator(
                             color: Colors.white,
-                            strokeWidth: 2,
+                            strokeWidth: 2.5,
                           ),
                         )
                       : const Text(
@@ -324,6 +459,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
                             color: Colors.white,
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
                           ),
                         ),
                 ),

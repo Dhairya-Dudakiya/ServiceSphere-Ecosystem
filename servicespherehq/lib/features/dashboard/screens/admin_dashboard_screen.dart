@@ -42,18 +42,26 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F7FC);
+
     return Scaffold(
       key: _key,
-      backgroundColor: const Color(0xFFF1F5F9), // Slate background
-      drawer: _buildPremiumDrawer(),
+      backgroundColor: bgColor,
+      drawer: _buildPremiumDrawer(isDark),
       body: _getScreen(_selectedIndex),
     );
   }
 
   // --- PREMIUM DRAWER ---
-  Widget _buildPremiumDrawer() {
+  Widget _buildPremiumDrawer(bool isDark) {
+    final drawerBg = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+
     return Drawer(
-      backgroundColor: Colors.white,
+      backgroundColor: drawerBg,
       child: Column(
         children: [
           UserAccountsDrawerHeader(
@@ -93,14 +101,34 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               children: [
-                _buildDrawerItem(0, "Dashboard", Icons.dashboard_rounded),
+                _buildDrawerItem(
+                  0,
+                  "Dashboard",
+                  Icons.dashboard_rounded,
+                  isDark,
+                  textColor,
+                ),
                 _buildDrawerItem(
                   1,
                   "Verifications",
                   Icons.verified_user_rounded,
+                  isDark,
+                  textColor,
                 ),
-                _buildDrawerItem(2, "All Jobs", Icons.work_rounded),
-                _buildDrawerItem(3, "Categories", Icons.category_rounded),
+                _buildDrawerItem(
+                  2,
+                  "All Jobs",
+                  Icons.work_rounded,
+                  isDark,
+                  textColor,
+                ),
+                _buildDrawerItem(
+                  3,
+                  "Categories",
+                  Icons.category_rounded,
+                  isDark,
+                  textColor,
+                ),
               ],
             ),
           ),
@@ -110,16 +138,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
-              tileColor: Colors.red.shade50,
+              tileColor: isDark
+                  ? Colors.redAccent.withOpacity(0.1)
+                  : Colors.red.shade50,
               leading: Icon(
                 Icons.logout_rounded,
-                color: Colors.red.shade600,
+                color: isDark ? Colors.redAccent : Colors.red.shade600,
                 size: 22,
               ),
               title: Text(
                 'Logout',
                 style: TextStyle(
-                  color: Colors.red.shade700,
+                  color: isDark ? Colors.redAccent : Colors.red.shade700,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -131,21 +161,38 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  Widget _buildDrawerItem(int index, String title, IconData icon) {
+  Widget _buildDrawerItem(
+    int index,
+    String title,
+    IconData icon,
+    bool isDark,
+    Color textColor,
+  ) {
     final isSelected = _selectedIndex == index;
+    final selectedBgColor = isDark
+        ? Colors.blueAccent.withOpacity(0.15)
+        : const Color(0xFF0F172A);
+    final unselectedIconColor = isDark
+        ? Colors.grey[400]
+        : const Color(0xFF64748B);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 4.0),
       child: ListTile(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        tileColor: isSelected ? const Color(0xFF0F172A) : Colors.transparent,
+        tileColor: isSelected ? selectedBgColor : Colors.transparent,
         leading: Icon(
           icon,
-          color: isSelected ? Colors.white : const Color(0xFF64748B),
+          color: isSelected
+              ? (isDark ? Colors.blueAccent : Colors.white)
+              : unselectedIconColor,
         ),
         title: Text(
           title,
           style: TextStyle(
-            color: isSelected ? Colors.white : const Color(0xFF334155),
+            color: isSelected
+                ? (isDark ? Colors.blueAccent : Colors.white)
+                : textColor,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
           ),
         ),
@@ -170,12 +217,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 }
 
-// --- DASHBOARD HOME WIDGET (REBUILT WITH SLIVERS) ---
+// --- DASHBOARD HOME WIDGET ---
 class _DashboardHome extends StatelessWidget {
   const _DashboardHome();
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
+
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('serviceRequests')
@@ -185,12 +239,13 @@ class _DashboardHome extends StatelessWidget {
           stream: FirebaseFirestore.instance.collection('agents').snapshots(),
           builder: (context, agentSnapshot) {
             if (!jobSnapshot.hasData || !agentSnapshot.hasData) {
-              return const Center(
-                child: CircularProgressIndicator(color: Color(0xFF0F172A)),
+              return Center(
+                child: CircularProgressIndicator(
+                  color: isDark ? Colors.blueAccent : const Color(0xFF0F172A),
+                ),
               );
             }
 
-            // 1. CALCULATE STATS
             int activeJobs = 0;
             int pendingAgents = 0;
             double totalRevenue = 0.0;
@@ -228,7 +283,6 @@ class _DashboardHome extends StatelessWidget {
                 pendingAgents++;
             }
 
-            // 2. CHART DATA PREP
             completedJobs.sort(
               (a, b) =>
                   (a['date'] as DateTime).compareTo(b['date'] as DateTime),
@@ -252,7 +306,9 @@ class _DashboardHome extends StatelessWidget {
                   expandedHeight: 120.0,
                   floating: true,
                   pinned: true,
-                  backgroundColor: const Color(0xFF0F172A), // Deep Navy
+                  backgroundColor: const Color(
+                    0xFF0F172A,
+                  ), // Keep signature dark header
                   elevation: 0,
                   iconTheme: const IconThemeData(color: Colors.white),
                   flexibleSpace: FlexibleSpaceBar(
@@ -346,11 +402,15 @@ class _DashboardHome extends StatelessWidget {
                           ),
                         ),
                         child: _buildAnimatedStatCard(
-                          title: "Total Revenue",
-                          value: totalRevenue,
-                          isCurrency: true,
-                          icon: Icons.account_balance_wallet_rounded,
-                          color: Colors.greenAccent,
+                          "Total Revenue",
+                          totalRevenue,
+                          Icons.account_balance_wallet_rounded,
+                          Colors.greenAccent,
+                          isDark,
+                          cardColor,
+                          textColor,
+                          subTextColor!,
+                          true,
                         ),
                       ),
                       GestureDetector(
@@ -361,10 +421,15 @@ class _DashboardHome extends StatelessWidget {
                           ),
                         ),
                         child: _buildAnimatedStatCard(
-                          title: "Active Jobs",
-                          value: activeJobs.toDouble(),
-                          icon: Icons.bolt_rounded,
-                          color: Colors.blueAccent,
+                          "Active Jobs",
+                          activeJobs.toDouble(),
+                          Icons.bolt_rounded,
+                          Colors.blueAccent,
+                          isDark,
+                          cardColor,
+                          textColor,
+                          subTextColor!,
+                          false,
                         ),
                       ),
                       GestureDetector(
@@ -375,10 +440,15 @@ class _DashboardHome extends StatelessWidget {
                           ),
                         ),
                         child: _buildAnimatedStatCard(
-                          title: "Pending Agents",
-                          value: pendingAgents.toDouble(),
-                          icon: Icons.shield_rounded,
-                          color: Colors.orangeAccent,
+                          "Pending Agents",
+                          pendingAgents.toDouble(),
+                          Icons.shield_rounded,
+                          Colors.orangeAccent,
+                          isDark,
+                          cardColor,
+                          textColor,
+                          subTextColor,
+                          false,
                         ),
                       ),
                       GestureDetector(
@@ -389,10 +459,15 @@ class _DashboardHome extends StatelessWidget {
                           ),
                         ),
                         child: _buildAnimatedStatCard(
-                          title: "Total Agents",
-                          value: totalAgents.toDouble(),
-                          icon: Icons.group_rounded,
-                          color: Colors.indigoAccent,
+                          "Total Agents",
+                          totalAgents.toDouble(),
+                          Icons.group_rounded,
+                          Colors.indigoAccent,
+                          isDark,
+                          cardColor,
+                          textColor,
+                          subTextColor!,
+                          false,
                         ),
                       ),
                     ],
@@ -406,11 +481,13 @@ class _DashboardHome extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.all(24),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: cardColor,
                         borderRadius: BorderRadius.circular(24),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withOpacity(0.03),
+                            color: Colors.black.withOpacity(
+                              isDark ? 0.3 : 0.03,
+                            ),
                             blurRadius: 20,
                             offset: const Offset(0, 8),
                           ),
@@ -419,20 +496,20 @@ class _DashboardHome extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Row(
+                          Row(
                             children: [
                               Icon(
                                 Icons.auto_graph_rounded,
-                                color: Color(0xFF0F172A),
+                                color: textColor,
                                 size: 20,
                               ),
-                              SizedBox(width: 8),
+                              const SizedBox(width: 8),
                               Text(
                                 "Revenue Trajectory",
                                 style: TextStyle(
                                   fontSize: 18,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
+                                  color: textColor,
                                 ),
                               ),
                             ],
@@ -448,7 +525,9 @@ class _DashboardHome extends StatelessWidget {
                                         drawVerticalLine: false,
                                         getDrawingHorizontalLine: (value) =>
                                             FlLine(
-                                              color: Colors.grey.shade100,
+                                              color: isDark
+                                                  ? Colors.white10
+                                                  : Colors.grey.shade100,
                                               strokeWidth: 1.5,
                                               dashArray: [5, 5],
                                             ),
@@ -483,9 +562,9 @@ class _DashboardHome extends StatelessWidget {
                                                       ),
                                                   child: Text(
                                                     dateLabels[index],
-                                                    style: const TextStyle(
+                                                    style: TextStyle(
                                                       fontSize: 10,
-                                                      color: Color(0xFF94A3B8),
+                                                      color: subTextColor,
                                                       fontWeight:
                                                           FontWeight.bold,
                                                     ),
@@ -516,7 +595,7 @@ class _DashboardHome extends StatelessWidget {
                                                   index,
                                                 ) => FlDotCirclePainter(
                                                   radius: 4,
-                                                  color: Colors.white,
+                                                  color: cardColor,
                                                   strokeWidth: 3,
                                                   strokeColor: const Color(
                                                     0xFF3B82F6,
@@ -550,13 +629,15 @@ class _DashboardHome extends StatelessWidget {
                                         Icon(
                                           Icons.show_chart_rounded,
                                           size: 48,
-                                          color: Colors.grey[300],
+                                          color: isDark
+                                              ? Colors.white24
+                                              : Colors.grey[300],
                                         ),
                                         const SizedBox(height: 8),
                                         Text(
                                           "Awaiting first transaction data",
                                           style: TextStyle(
-                                            color: Colors.grey[400],
+                                            color: subTextColor,
                                             fontWeight: FontWeight.w600,
                                           ),
                                         ),
@@ -580,17 +661,19 @@ class _DashboardHome extends StatelessWidget {
                           width: 4,
                           height: 20,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF0F172A),
+                            color: isDark
+                                ? Colors.blueAccent
+                                : const Color(0xFF0F172A),
                             borderRadius: BorderRadius.circular(2),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        const Text(
+                        Text(
                           "Live Pulse",
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w800,
-                            color: Color(0xFF0F172A),
+                            color: textColor,
                           ),
                         ),
                       ],
@@ -610,8 +693,13 @@ class _DashboardHome extends StatelessWidget {
                         child: Center(child: CircularProgressIndicator()),
                       );
                     if (recentJobs.data!.docs.isEmpty)
-                      return const SliverToBoxAdapter(
-                        child: Center(child: Text("No activity yet")),
+                      return SliverToBoxAdapter(
+                        child: Center(
+                          child: Text(
+                            "No activity yet",
+                            style: TextStyle(color: textColor),
+                          ),
+                        ),
                       );
 
                     return SliverList(
@@ -635,11 +723,13 @@ class _DashboardHome extends StatelessWidget {
                           child: Container(
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: cardColor,
                               borderRadius: BorderRadius.circular(16),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withOpacity(0.02),
+                                  color: Colors.black.withOpacity(
+                                    isDark ? 0.2 : 0.02,
+                                  ),
                                   blurRadius: 10,
                                   offset: const Offset(0, 4),
                                 ),
@@ -652,7 +742,7 @@ class _DashboardHome extends StatelessWidget {
                                   decoration: BoxDecoration(
                                     color: _getStatusColor(
                                       status,
-                                    ).withOpacity(0.1),
+                                    ).withOpacity(0.15),
                                     shape: BoxShape.circle,
                                   ),
                                   child: Icon(
@@ -669,9 +759,9 @@ class _DashboardHome extends StatelessWidget {
                                     children: [
                                       Text(
                                         title,
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontWeight: FontWeight.bold,
-                                          color: Color(0xFF1E293B),
+                                          color: textColor,
                                         ),
                                       ),
                                       const SizedBox(height: 2),
@@ -692,7 +782,7 @@ class _DashboardHome extends StatelessWidget {
                                   timeStr,
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: Colors.grey.shade500,
+                                    color: subTextColor,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -713,22 +803,27 @@ class _DashboardHome extends StatelessWidget {
     );
   }
 
-  // --- HELPER: ANIMATED STAT CARD ---
-  Widget _buildAnimatedStatCard({
-    required String title,
-    required double value,
-    required IconData icon,
-    required MaterialAccentColor color,
-    bool isCurrency = false,
-  }) {
+  Widget _buildAnimatedStatCard(
+    String title,
+    double value,
+    IconData icon,
+    MaterialAccentColor color,
+    bool isDark,
+    Color cardColor,
+    Color textColor,
+    Color subTextColor,
+    bool isCurrency,
+  ) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: cardColor,
         borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: color.withOpacity(0.08),
+            color: isDark
+                ? Colors.black.withOpacity(0.3)
+                : color.withOpacity(0.08),
             blurRadius: 20,
             offset: const Offset(0, 8),
           ),
@@ -744,15 +839,19 @@ class _DashboardHome extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.1),
+                  color: color.withOpacity(0.15),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: Icon(icon, color: color.shade700, size: 22),
+                child: Icon(
+                  icon,
+                  color: isDark ? color.shade100 : color.shade700,
+                  size: 22,
+                ),
               ),
               Icon(
                 Icons.arrow_forward_ios_rounded,
                 size: 14,
-                color: Colors.grey.shade300,
+                color: isDark ? Colors.white24 : Colors.grey.shade300,
               ),
             ],
           ),
@@ -769,8 +868,8 @@ class _DashboardHome extends StatelessWidget {
                       : animValue.toInt().toString();
                   return Text(
                     displayStr,
-                    style: const TextStyle(
-                      color: Color(0xFF0F172A),
+                    style: TextStyle(
+                      color: textColor,
                       fontSize: 24,
                       fontWeight: FontWeight.w900,
                       letterSpacing: -0.5,
@@ -781,8 +880,8 @@ class _DashboardHome extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 title,
-                style: const TextStyle(
-                  color: Color(0xFF64748B),
+                style: TextStyle(
+                  color: subTextColor,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
@@ -795,10 +894,11 @@ class _DashboardHome extends StatelessWidget {
   }
 
   Color _getStatusColor(String status) {
-    if (status == 'completed') return Colors.green;
-    if (status == 'accepted' || status == 'in_progress') return Colors.blue;
-    if (status == 'cancelled') return Colors.red;
-    return Colors.orange;
+    if (status == 'completed') return Colors.greenAccent;
+    if (status == 'accepted' || status == 'in_progress')
+      return Colors.blueAccent;
+    if (status == 'cancelled') return Colors.redAccent;
+    return Colors.orangeAccent;
   }
 
   IconData _getStatusIcon(String status) {

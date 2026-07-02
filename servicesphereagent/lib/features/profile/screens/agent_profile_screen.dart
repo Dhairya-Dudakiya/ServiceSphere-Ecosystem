@@ -3,18 +3,13 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../auth/screens/agent_login_screen.dart';
 
-// --- IMPORTS FOR SUB-SCREENS ---
 import 'edit_profile_screen.dart';
 import 'verification_screen.dart';
 import 'bank_details_screen.dart';
-import 'my_reviews_screen.dart'; // Added Import
+import 'my_reviews_screen.dart';
 
 class AgentProfileScreen extends StatelessWidget {
   const AgentProfileScreen({super.key});
-
-  // --- CONSTANTS FOR PROFESSIONAL LOOK ---
-  static const Color kMainText = Color(0xFF111827); // Deep Black for Main Text
-  static const Color kSecondaryText = Color(0xFF6B7280); // Cool Gray for Labels
 
   Future<void> _logout(BuildContext context) async {
     await FirebaseAuth.instance.signOut();
@@ -26,9 +21,8 @@ class AgentProfileScreen extends StatelessWidget {
     }
   }
 
-  // --- LOGIC: Calculate Percentage ---
   double _calculateCompletion(Map<String, dynamic> data) {
-    int totalFields = 5; // Name, Email, Phone, Category, IsVerified
+    int totalFields = 5;
     int filledFields = 0;
 
     if ((data['name'] ?? '').toString().isNotEmpty) filledFields++;
@@ -44,11 +38,21 @@ class AgentProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final User? user = FirebaseAuth.instance.currentUser;
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
-    if (user == null) return const Center(child: Text("Not Logged In"));
+    // Dynamic Theme Colors
+    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF4F7FC);
+    final cardColor = isDark ? const Color(0xFF2A2A2A) : Colors.white;
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
+
+    if (user == null)
+      return Center(
+        child: Text("Not Logged In", style: TextStyle(color: textColor)),
+      );
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF9FAFB), // Very light gray background
+      backgroundColor: bgColor,
       body: StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance
             .collection('agents')
@@ -60,7 +64,12 @@ class AgentProfileScreen extends StatelessWidget {
           }
 
           if (!snapshot.hasData || !snapshot.data!.exists) {
-            return const Center(child: Text("Profile not found"));
+            return Center(
+              child: Text(
+                "Profile not found",
+                style: TextStyle(color: textColor),
+              ),
+            );
           }
 
           final data = snapshot.data!.data() as Map<String, dynamic>;
@@ -70,31 +79,32 @@ class AgentProfileScreen extends StatelessWidget {
           final bool isVerified = data['isVerified'] ?? false;
           final double rating = (data['rating'] ?? 0).toDouble();
 
-          // Calculate Progress
           final double completion = _calculateCompletion(data);
           final int completionPercent = (completion * 100).toInt();
 
           return CustomScrollView(
             slivers: [
-              // --- 1. HEADER SECTION ---
+              // --- 1. PREMIUM HEADER SECTION ---
               SliverAppBar(
-                expandedHeight: 240,
+                expandedHeight: 260,
                 pinned: true,
-                backgroundColor: Colors.white,
+                backgroundColor: cardColor,
                 elevation: 0,
+                surfaceTintColor: Colors.transparent,
                 flexibleSpace: FlexibleSpaceBar(
                   background: Container(
                     padding: const EdgeInsets.only(top: 60, bottom: 20),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: cardColor,
                       border: Border(
-                        bottom: BorderSide(color: Colors.grey.shade200),
+                        bottom: BorderSide(
+                          color: isDark ? Colors.white10 : Colors.grey.shade200,
+                        ),
                       ),
                     ),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        // Avatar
                         Stack(
                           children: [
                             Container(
@@ -102,19 +112,19 @@ class AgentProfileScreen extends StatelessWidget {
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: theme.primaryColor.withOpacity(0.2),
+                                  color: theme.primaryColor.withOpacity(0.3),
                                   width: 2,
                                 ),
                               ),
                               child: CircleAvatar(
-                                radius: 40,
+                                radius: 42,
                                 backgroundColor: theme.primaryColor.withOpacity(
-                                  0.1,
+                                  0.15,
                                 ),
                                 child: Text(
                                   name.isNotEmpty ? name[0].toUpperCase() : 'A',
                                   style: TextStyle(
-                                    fontSize: 32,
+                                    fontSize: 34,
                                     color: theme.primaryColor,
                                     fontWeight: FontWeight.bold,
                                   ),
@@ -125,17 +135,17 @@ class AgentProfileScreen extends StatelessWidget {
                               bottom: 0,
                               right: 0,
                               child: Container(
-                                padding: const EdgeInsets.all(6),
+                                padding: const EdgeInsets.all(8),
                                 decoration: BoxDecoration(
                                   color: theme.primaryColor,
                                   shape: BoxShape.circle,
                                   border: Border.all(
-                                    color: Colors.white,
-                                    width: 2,
+                                    color: cardColor,
+                                    width: 3,
                                   ),
                                 ),
                                 child: const Icon(
-                                  Icons.edit,
+                                  Icons.edit_rounded,
                                   size: 14,
                                   color: Colors.white,
                                 ),
@@ -143,9 +153,7 @@ class AgentProfileScreen extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
-
-                        // Name & Badge
+                        const SizedBox(height: 16),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -156,36 +164,34 @@ class AgentProfileScreen extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.headlineSmall?.copyWith(
                                   fontWeight: FontWeight.w800,
-                                  color: kMainText,
+                                  color: textColor,
                                 ),
                               ),
                             ),
                             const SizedBox(width: 6),
                             Icon(
-                              Icons.verified,
-                              size: 18,
+                              Icons.verified_rounded,
+                              size: 20,
                               color: isVerified ? Colors.blue : Colors.grey,
                             ),
                           ],
                         ),
-                        const SizedBox(height: 8),
-
-                        // Role (Line 1)
+                        const SizedBox(height: 6),
                         Text(
                           category,
-                          style: const TextStyle(
-                            color: kMainText,
+                          style: TextStyle(
+                            color: textColor,
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         const SizedBox(height: 4),
-                        // Email (Line 2)
                         Text(
                           email,
-                          style: const TextStyle(
-                            color: kSecondaryText,
+                          style: TextStyle(
+                            color: subTextColor,
                             fontSize: 13,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ],
@@ -197,17 +203,17 @@ class AgentProfileScreen extends StatelessWidget {
               // --- 2. PROFILE COMPLETION BAR ---
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
                   child: Container(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(20),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.03),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
+                          color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
+                          blurRadius: 15,
+                          offset: const Offset(0, 5),
                         ),
                       ],
                     ),
@@ -217,54 +223,51 @@ class AgentProfileScreen extends StatelessWidget {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
+                            Text(
                               "Profile Strength",
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                                color: kMainText,
+                                fontSize: 15,
+                                color: textColor,
                               ),
                             ),
                             Text(
                               "$completionPercent%",
                               style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
                                 color: _getProgressColor(completion),
                               ),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 14),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(10),
                           child: LinearProgressIndicator(
                             value: completion,
-                            minHeight: 8,
-                            backgroundColor: Colors.grey.shade100,
+                            minHeight: 10,
+                            backgroundColor: isDark
+                                ? Colors.white10
+                                : Colors.grey.shade100,
                             valueColor: AlwaysStoppedAnimation<Color>(
                               _getProgressColor(completion),
                             ),
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        if (completion < 1.0)
-                          const Text(
-                            "Complete your profile to get verified faster.",
-                            style: TextStyle(
-                              color: kSecondaryText,
-                              fontSize: 11,
-                            ),
-                          )
-                        else
-                          Text(
-                            "Great job! Your profile is complete.",
-                            style: TextStyle(
-                              color: Colors.green[700],
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
+                        const SizedBox(height: 12),
+                        Text(
+                          completion < 1.0
+                              ? "Complete your profile to get verified faster."
+                              : "Great job! Your profile is complete.",
+                          style: TextStyle(
+                            color: completion < 1.0
+                                ? subTextColor
+                                : Colors.green,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                           ),
+                        ),
                       ],
                     ),
                   ),
@@ -274,17 +277,17 @@ class AgentProfileScreen extends StatelessWidget {
               // --- 3. STATS ROW ---
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(20),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    padding: const EdgeInsets.symmetric(vertical: 20),
                     decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(20),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.03),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
+                          color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
+                          blurRadius: 15,
+                          offset: const Offset(0, 5),
                         ),
                       ],
                     ),
@@ -294,22 +297,28 @@ class AgentProfileScreen extends StatelessWidget {
                         _buildStatItem(
                           "Rating",
                           rating.toStringAsFixed(1),
-                          Icons.star,
+                          Icons.star_rounded,
                           Colors.orange,
+                          textColor,
+                          subTextColor!,
                         ),
-                        _buildDivider(),
+                        _buildDivider(isDark),
                         _buildStatItem(
                           "Jobs",
                           "${data['jobsCompleted'] ?? 0}",
-                          Icons.work,
+                          Icons.work_rounded,
                           Colors.blue,
+                          textColor,
+                          subTextColor,
                         ),
-                        _buildDivider(),
+                        _buildDivider(isDark),
                         _buildStatItem(
                           "Status",
                           isVerified ? "Verified" : "Pending",
-                          Icons.shield,
+                          Icons.shield_rounded,
                           isVerified ? Colors.green : Colors.orange,
+                          textColor,
+                          subTextColor,
                         ),
                       ],
                     ),
@@ -320,121 +329,126 @@ class AgentProfileScreen extends StatelessWidget {
               // --- 4. MENU OPTIONS ---
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Column(
                     children: [
-                      _buildSectionTitle("Account"),
-
-                      // -- Personal Info --
+                      _buildSectionTitle("Account Settings", subTextColor),
                       _buildMenuTile(
-                        icon: Icons.person_outline,
+                        icon: Icons.person_outline_rounded,
                         title: "Personal Information",
                         subtitle: "Edit name, phone, address",
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const EditProfileScreen(),
-                            ),
-                          );
-                        },
+                        isDark: isDark,
+                        cardColor: cardColor,
+                        textColor: textColor,
+                        subTextColor: subTextColor,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const EditProfileScreen(),
+                          ),
+                        ),
                       ),
-
-                      // -- Verification --
                       _buildMenuTile(
                         icon: Icons.document_scanner_outlined,
                         title: "Verification Center",
                         subtitle: "Upload ID & Licenses",
-                        trailing: isVerified
-                            ? const Icon(
-                                Icons.check_circle,
-                                color: Colors.green,
-                                size: 16,
-                              )
-                            : const Icon(
-                                Icons.error,
-                                color: Colors.orange,
-                                size: 16,
-                              ),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const VerificationScreen(),
-                            ),
-                          );
-                        },
+                        isDark: isDark,
+                        cardColor: cardColor,
+                        textColor: textColor,
+                        subTextColor: subTextColor,
+                        trailing: Icon(
+                          isVerified
+                              ? Icons.check_circle_rounded
+                              : Icons.error_rounded,
+                          color: isVerified ? Colors.green : Colors.orange,
+                          size: 20,
+                        ),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const VerificationScreen(),
+                          ),
+                        ),
                       ),
-
-                      // -- Bank Details --
                       _buildMenuTile(
-                        icon: Icons.payments_outlined,
+                        icon: Icons.account_balance_wallet_outlined,
                         title: "Bank Details",
                         subtitle: "Manage payout methods",
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const BankDetailsScreen(),
-                            ),
-                          );
-                        },
+                        isDark: isDark,
+                        cardColor: cardColor,
+                        textColor: textColor,
+                        subTextColor: subTextColor,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const BankDetailsScreen(),
+                          ),
+                        ),
                       ),
-
-                      // -- My Reviews (NEW ADDITION) --
                       _buildMenuTile(
-                        icon: Icons.star_outline,
+                        icon: Icons.star_outline_rounded,
                         title: "My Reviews",
                         subtitle: "See customer feedback",
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const MyReviewsScreen(),
-                            ),
-                          );
-                        },
+                        isDark: isDark,
+                        cardColor: cardColor,
+                        textColor: textColor,
+                        subTextColor: subTextColor,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const MyReviewsScreen(),
+                          ),
+                        ),
                       ),
 
                       const SizedBox(height: 24),
-                      _buildSectionTitle("App Settings"),
+                      _buildSectionTitle("System", subTextColor),
                       _buildMenuTile(
                         icon: Icons.notifications_outlined,
                         title: "Notifications",
-                        onTap: () {
-                          // TODO: Add Notification Screen
-                        },
+                        isDark: isDark,
+                        cardColor: cardColor,
+                        textColor: textColor,
+                        subTextColor: subTextColor,
+                        onTap: () {},
                       ),
                       _buildMenuTile(
-                        icon: Icons.help_outline,
+                        icon: Icons.help_outline_rounded,
                         title: "Help & Support",
-                        onTap: () {
-                          // TODO: Add Help Screen
-                        },
+                        isDark: isDark,
+                        cardColor: cardColor,
+                        textColor: textColor,
+                        subTextColor: subTextColor,
+                        onTap: () {},
                       ),
-                      const SizedBox(height: 24),
-                      Container(
+
+                      const SizedBox(height: 30),
+                      SizedBox(
                         width: double.infinity,
-                        margin: const EdgeInsets.only(bottom: 40),
+                        height: 56,
                         child: TextButton.icon(
                           onPressed: () => _logout(context),
-                          icon: const Icon(Icons.logout, color: Colors.red),
+                          icon: const Icon(
+                            Icons.logout_rounded,
+                            color: Colors.redAccent,
+                          ),
                           label: const Text(
                             "Log Out",
                             style: TextStyle(
-                              color: Colors.red,
+                              color: Colors.redAccent,
+                              fontSize: 16,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                           style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            backgroundColor: Colors.red.withOpacity(0.05),
+                            backgroundColor: Colors.redAccent.withOpacity(0.1),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(16),
                             ),
                           ),
                         ),
                       ),
+                      const SizedBox(height: 40),
                     ],
                   ),
                 ),
@@ -446,11 +460,10 @@ class AgentProfileScreen extends StatelessWidget {
     );
   }
 
-  // --- Helper to change color based on percentage ---
   Color _getProgressColor(double percent) {
-    if (percent < 0.4) return Colors.red;
-    if (percent < 0.7) return Colors.orange;
-    if (percent < 1.0) return Colors.blue;
+    if (percent < 0.4) return Colors.redAccent;
+    if (percent < 0.7) return Colors.orangeAccent;
+    if (percent < 1.0) return Colors.blueAccent;
     return Colors.green;
   }
 
@@ -459,47 +472,52 @@ class AgentProfileScreen extends StatelessWidget {
     String value,
     IconData icon,
     Color color,
+    Color textColor,
+    Color subTextColor,
   ) {
     return Column(
       children: [
-        Icon(icon, color: color, size: 20),
-        const SizedBox(height: 4),
+        Icon(icon, color: color, size: 24),
+        const SizedBox(height: 6),
         Text(
           value,
-          style: const TextStyle(
+          style: TextStyle(
             fontWeight: FontWeight.w800,
-            fontSize: 16,
-            color: kMainText,
+            fontSize: 18,
+            color: textColor,
           ),
         ),
+        const SizedBox(height: 2),
         Text(
           label,
-          style: const TextStyle(
-            color: kSecondaryText,
+          style: TextStyle(
+            color: subTextColor,
             fontSize: 12,
-            fontWeight: FontWeight.w500,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ],
     );
   }
 
-  Widget _buildDivider() {
-    return Container(height: 30, width: 1, color: Colors.grey.shade200);
-  }
+  Widget _buildDivider(bool isDark) => Container(
+    height: 40,
+    width: 1,
+    color: isDark ? Colors.white10 : Colors.grey.shade200,
+  );
 
-  Widget _buildSectionTitle(String title) {
+  Widget _buildSectionTitle(String title, Color subTextColor) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12, left: 4),
+      padding: const EdgeInsets.only(bottom: 12, left: 4, top: 8),
       child: Align(
         alignment: Alignment.centerLeft,
         child: Text(
           title.toUpperCase(),
-          style: const TextStyle(
-            color: kSecondaryText,
+          style: TextStyle(
+            color: subTextColor,
             fontSize: 12,
             fontWeight: FontWeight.bold,
-            letterSpacing: 1,
+            letterSpacing: 1.2,
           ),
         ),
       ),
@@ -512,41 +530,60 @@ class AgentProfileScreen extends StatelessWidget {
     String? subtitle,
     Widget? trailing,
     required VoidCallback onTap,
+    required bool isDark,
+    required Color cardColor,
+    required Color textColor,
+    required Color subTextColor,
   }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade100),
+        color: cardColor,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.1 : 0.02),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         onTap: onTap,
         leading: Container(
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: Colors.grey[50],
-            borderRadius: BorderRadius.circular(8),
+            color: isDark ? Colors.white.withOpacity(0.05) : Colors.grey[50],
+            borderRadius: BorderRadius.circular(12),
           ),
-          child: Icon(icon, color: kMainText, size: 20),
+          child: Icon(icon, color: textColor, size: 22),
         ),
         title: Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontWeight: FontWeight.w700,
             fontSize: 15,
-            color: kMainText,
+            color: textColor,
           ),
         ),
         subtitle: subtitle != null
             ? Text(
                 subtitle,
-                style: const TextStyle(color: kSecondaryText, fontSize: 12),
+                style: TextStyle(
+                  color: subTextColor,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
               )
             : null,
         trailing:
             trailing ??
-            const Icon(Icons.chevron_right, color: kSecondaryText, size: 20),
+            Icon(
+              Icons.arrow_forward_ios_rounded,
+              color: subTextColor,
+              size: 16,
+            ),
       ),
     );
   }

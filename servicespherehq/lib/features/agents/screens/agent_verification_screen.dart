@@ -5,7 +5,6 @@ import 'package:intl/intl.dart';
 class AgentVerificationScreen extends StatelessWidget {
   const AgentVerificationScreen({super.key});
 
-  // --- LOGIC: APPROVE ---
   Future<void> _approveAgent(BuildContext context, String uid) async {
     try {
       await FirebaseFirestore.instance.collection('agents').doc(uid).update({
@@ -17,40 +16,74 @@ class AgentVerificationScreen extends StatelessWidget {
         const SnackBar(
           content: Text("Agent Approved!"),
           backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
         ),
       );
     } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text("Error: $e")));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("Error: $e"),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
-  // --- LOGIC: REJECT ---
   Future<void> _rejectAgent(BuildContext context, String uid) async {
     try {
       await FirebaseFirestore.instance.collection('agents').doc(uid).update({
         'isVerified': false,
-        'verificationSubmitted': false, // Reset so they can submit again
+        'verificationSubmitted': false,
         'verificationStatus': 'rejected',
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text("Agent Rejected."),
-          backgroundColor: Colors.red,
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
         ),
       );
     } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text("Error: $e")));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("Error: $e"),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F7FC);
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F7FC),
+      backgroundColor: bgColor,
+      appBar: AppBar(
+        title: Text(
+          "Pending Approvals",
+          style: TextStyle(
+            color: textColor,
+            fontWeight: FontWeight.w800,
+            fontSize: 18,
+          ),
+        ),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        centerTitle: true,
+        leading: IconButton(
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: textColor,
+            size: 20,
+          ),
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
       body: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance
             .collection('agents')
@@ -67,15 +100,34 @@ class AgentVerificationScreen extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Icons.verified_user_outlined,
-                    size: 60,
-                    color: Colors.grey[300],
+                  Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.verified_user_outlined,
+                      size: 60,
+                      color: isDark ? Colors.white24 : Colors.grey[300],
+                    ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 24),
                   Text(
-                    "No pending verifications",
-                    style: TextStyle(color: Colors.grey[500], fontSize: 16),
+                    "Inbox Zero!",
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    "No pending agent verifications.",
+                    style: TextStyle(
+                      color: isDark ? Colors.grey[400] : Colors.grey[500],
+                      fontSize: 14,
+                    ),
                   ),
                 ],
               ),
@@ -88,7 +140,7 @@ class AgentVerificationScreen extends StatelessWidget {
             itemBuilder: (context, index) {
               final doc = snapshot.data!.docs[index];
               final data = doc.data() as Map<String, dynamic>;
-              return _buildAgentCard(context, doc.id, data);
+              return _buildAgentCard(context, doc.id, data, isDark);
             },
           );
         },
@@ -100,6 +152,7 @@ class AgentVerificationScreen extends StatelessWidget {
     BuildContext context,
     String uid,
     Map<String, dynamic> data,
+    bool isDark,
   ) {
     final String name = data['name'] ?? 'Unknown';
     final String email = data['email'] ?? 'No Email';
@@ -108,22 +161,25 @@ class AgentVerificationScreen extends StatelessWidget {
     final String docNumber = data['verificationDocNumber'] ?? '---';
     final Timestamp? submittedAt = data['submittedAt'];
 
+    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
+
     String dateStr = 'Unknown';
-    if (submittedAt != null) {
+    if (submittedAt != null)
       dateStr = DateFormat('MMM d, h:mm a').format(submittedAt.toDate());
-    }
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: cardColor,
+        borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: Colors.black.withOpacity(isDark ? 0.3 : 0.04),
+            blurRadius: 15,
+            offset: const Offset(0, 5),
           ),
         ],
       ),
@@ -133,31 +189,36 @@ class AgentVerificationScreen extends StatelessWidget {
           Row(
             children: [
               CircleAvatar(
-                radius: 24,
-                backgroundColor: Colors.blue.shade50,
+                radius: 26,
+                backgroundColor: isDark
+                    ? Colors.blueAccent.withOpacity(0.15)
+                    : Colors.blue.shade50,
                 child: Text(
                   name.isNotEmpty ? name[0].toUpperCase() : '?',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontWeight: FontWeight.bold,
-                    color: Colors.blue,
+                    fontSize: 18,
+                    color: isDark ? Colors.blueAccent : Colors.blue,
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       name,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.bold,
-                        fontSize: 16,
+                        fontSize: 17,
+                        color: textColor,
                       ),
                     ),
+                    const SizedBox(height: 2),
                     Text(
                       email,
-                      style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                      style: TextStyle(color: subTextColor, fontSize: 13),
                     ),
                   ],
                 ),
@@ -165,29 +226,51 @@ class AgentVerificationScreen extends StatelessWidget {
             ],
           ),
 
-          const Divider(height: 24),
+          Divider(
+            height: 32,
+            color: isDark ? Colors.white10 : Colors.grey.shade100,
+          ),
 
-          // Details
-          _buildInfoRow(Icons.phone, "Phone: $phone"),
-          const SizedBox(height: 8),
-          _buildInfoRow(Icons.badge, "$docType: $docNumber"),
-          const SizedBox(height: 8),
-          _buildInfoRow(Icons.access_time, "Submitted: $dateStr"),
+          _buildInfoRow(
+            Icons.phone_outlined,
+            "Phone: $phone",
+            textColor,
+            subTextColor!,
+          ),
+          const SizedBox(height: 10),
+          _buildInfoRow(
+            Icons.badge_outlined,
+            "$docType: $docNumber",
+            textColor,
+            subTextColor!,
+          ),
+          const SizedBox(height: 10),
+          _buildInfoRow(
+            Icons.access_time_rounded,
+            "Submitted: $dateStr",
+            textColor,
+            subTextColor!,
+          ),
 
-          const SizedBox(height: 20),
+          const SizedBox(height: 24),
 
-          // Actions
           Row(
             children: [
               Expanded(
                 child: OutlinedButton(
                   onPressed: () => _rejectAgent(context, uid),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red,
-                    side: const BorderSide(color: Colors.red),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    foregroundColor: Colors.redAccent,
+                    side: const BorderSide(color: Colors.redAccent),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                  child: const Text("Reject"),
+                  child: const Text(
+                    "Reject",
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
@@ -197,9 +280,16 @@ class AgentVerificationScreen extends StatelessWidget {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.green,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
-                  child: const Text("Approve"),
+                  child: const Text(
+                    "Approve",
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
               ),
             ],
@@ -209,16 +299,22 @@ class AgentVerificationScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildInfoRow(IconData icon, String text) {
+  Widget _buildInfoRow(
+    IconData icon,
+    String text,
+    Color textColor,
+    Color subTextColor,
+  ) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: Colors.grey[500]),
-        const SizedBox(width: 8),
+        Icon(icon, size: 18, color: subTextColor),
+        const SizedBox(width: 10),
         Text(
           text,
-          style: const TextStyle(
+          style: TextStyle(
             fontWeight: FontWeight.w500,
-            color: Color(0xFF334155),
+            color: textColor,
+            fontSize: 14,
           ),
         ),
       ],

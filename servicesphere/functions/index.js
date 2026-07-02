@@ -677,3 +677,63 @@ exports.deductCashCommission = functions.firestore
       }
       return null;
     });
+exports.notifyAgentOnJobUpdate = functions.firestore
+    .document("serviceRequests/{jobId}")
+    .onUpdate(async (change, context) => {
+      const newData = change.after.data();
+      const oldData = change.before.data();
+
+      // 1. Only trigger if the status actually changed
+      if (newData.status === oldData.status) return null;
+
+      // 2. Ensure an agent is actually assigned to this job
+      const agentId = newData.agentId;
+      if (!agentId) return null;
+
+      let title = "";
+      let body = "";
+
+      // 3. Define the Push Notification content based on the status
+      if (newData.status === "accepted") {
+        title = "Quote Approved! 🎉";
+        body = `${newData.customerName} accepted your quote for '${newData.title}'.`;
+      } else if (newData.status === "completed") {
+        title = "Job Completed 💰";
+        body = `Payment for '${newData.title}' has been successfully processed.`;
+      } else {
+        // We don't want to spam them for every minor background update
+        return null;
+      }
+
+      try {
+        // 4. Fetch the agent's specific device token from Firestore
+        const agentDoc = await admin.firestore().collection("agents").doc(agentId).get();
+        const agentData = agentDoc.data();
+        const fcmToken = agentData && agentData.fcmToken;
+
+        if (!fcmToken) {
+          console.log(`Aborted: No FCM token found for agent ${agentId}`);
+          return null;
+        }
+
+        // 5. Construct and send the payload
+        const message = {
+          notification: {
+            title: title,
+            body: body,
+          },
+          token: fcmToken,
+          data: {
+            jobId: context.params.jobId,
+            click_action: "FLUTTER_NOTIFICATION_CLICK", // Helps Flutter route the tap
+          },
+        };
+
+        await admin.messaging().send(message);
+        console.log(`Push notification successfully sent to Agent: ${agentId}`);
+      } catch (error) {
+        console.error("Error sending push notification to agent:", error);
+      }
+
+      return null;
+    });

@@ -10,28 +10,39 @@ class MyReviewsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF4F7FC);
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
+      backgroundColor: bgColor,
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           "My Reviews",
-          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+          style: TextStyle(
+            color: textColor,
+            fontWeight: FontWeight.w800,
+            fontSize: 18,
+          ),
         ),
-        backgroundColor: Colors.white,
+        backgroundColor: Colors.transparent,
         elevation: 0,
+        centerTitle: true,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: textColor,
+            size: 20,
+          ),
           onPressed: () => Navigator.pop(context),
         ),
       ),
       body: StreamBuilder<QuerySnapshot>(
-        // Query: Get jobs done by ME that are RATED
         stream: FirebaseFirestore.instance
             .collection('serviceRequests')
             .where('agentId', isEqualTo: user!.uid)
             .where('isRated', isEqualTo: true)
-            // Note: If you get an index error, check debug console for link
             .orderBy('completedAt', descending: true)
             .snapshots(),
         builder: (context, snapshot) {
@@ -40,7 +51,12 @@ class MyReviewsScreen extends StatelessWidget {
           }
 
           if (snapshot.hasError) {
-            return Center(child: Text("Error: ${snapshot.error}"));
+            return Center(
+              child: Text(
+                "Error: ${snapshot.error}",
+                style: TextStyle(color: textColor),
+              ),
+            );
           }
 
           final docs = snapshot.data?.docs ?? [];
@@ -50,15 +66,34 @@ class MyReviewsScreen extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Icons.star_outline_rounded,
-                    size: 64,
-                    color: Colors.grey[300],
+                  Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.star_outline_rounded,
+                      size: 64,
+                      color: isDark ? Colors.white24 : Colors.grey.shade300,
+                    ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 24),
                   Text(
                     "No reviews yet",
-                    style: TextStyle(color: Colors.grey[500], fontSize: 16),
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    "Complete jobs to start earning ratings.",
+                    style: TextStyle(
+                      color: isDark ? Colors.grey[400] : Colors.grey.shade500,
+                      fontSize: 14,
+                    ),
                   ),
                 ],
               ),
@@ -66,12 +101,12 @@ class MyReviewsScreen extends StatelessWidget {
           }
 
           return ListView.separated(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(20),
             itemCount: docs.length,
-            separatorBuilder: (ctx, i) => const SizedBox(height: 12),
+            separatorBuilder: (ctx, i) => const SizedBox(height: 16),
             itemBuilder: (context, index) {
               final data = docs[index].data() as Map<String, dynamic>;
-              return _ReviewCard(data: data);
+              return _ReviewCard(data: data, isDark: isDark);
             },
           );
         },
@@ -82,8 +117,9 @@ class MyReviewsScreen extends StatelessWidget {
 
 class _ReviewCard extends StatelessWidget {
   final Map<String, dynamic> data;
+  final bool isDark;
 
-  const _ReviewCard({required this.data});
+  const _ReviewCard({required this.data, required this.isDark});
 
   @override
   Widget build(BuildContext context) {
@@ -93,75 +129,90 @@ class _ReviewCard extends StatelessWidget {
     final String jobTitle = data['title'] ?? 'Service';
     final Timestamp? timestamp = data['completedAt'];
 
+    final cardColor = isDark ? const Color(0xFF2A2A2A) : Colors.white;
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
+
     String dateStr = '';
     if (timestamp != null) {
       dateStr = DateFormat('MMM d, yyyy').format(timestamp.toDate());
     }
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: cardColor,
+        borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: Colors.black.withOpacity(isDark ? 0.2 : 0.04),
+            blurRadius: 15,
+            offset: const Offset(0, 5),
           ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header: Name and Date
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
                 customerName,
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 16,
-                  color: Colors.black87,
+                  color: textColor,
                 ),
               ),
               Text(
                 dateStr,
-                style: TextStyle(color: Colors.grey[500], fontSize: 12),
+                style: TextStyle(
+                  color: subTextColor,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-
-          // Job Title (Context)
+          const SizedBox(height: 6),
           Text(
             "Job: $jobTitle",
-            style: TextStyle(color: Colors.grey[400], fontSize: 12),
+            style: TextStyle(color: subTextColor, fontSize: 13),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
 
-          // Rating Stars
           Row(
             children: List.generate(5, (index) {
               return Icon(
-                index < rating ? Icons.star : Icons.star_border,
+                index < rating ? Icons.star_rounded : Icons.star_border_rounded,
                 color: Colors.amber,
-                size: 20,
+                size: 22,
               );
             }),
           ),
 
-          // Review Text
           if (review.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              "\"$review\"",
-              style: TextStyle(
-                color: Colors.grey[700],
-                fontSize: 14,
-                fontStyle: FontStyle.italic,
-                height: 1.4,
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withOpacity(0.05)
+                    : Colors.grey.shade50,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isDark ? Colors.white10 : Colors.grey.shade200,
+                ),
+              ),
+              child: Text(
+                "\"$review\"",
+                style: TextStyle(
+                  color: isDark ? Colors.grey[300] : Colors.grey[700],
+                  fontSize: 14,
+                  fontStyle: FontStyle.italic,
+                  height: 1.5,
+                ),
               ),
             ),
           ],

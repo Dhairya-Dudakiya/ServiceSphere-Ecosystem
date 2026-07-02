@@ -16,11 +16,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   final _addressController = TextEditingController();
   bool _isLoading = false;
 
-  // Theme Constants
-  static const Color kMainText = Color(0xFF111827);
-  static const Color kSecondaryText = Color(0xFF6B7280);
-  static const Color kBorderColor = Color(0xFFE5E7EB);
-
   @override
   void initState() {
     super.initState();
@@ -62,17 +57,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Profile Updated Successfully'),
-            backgroundColor: kMainText,
+            backgroundColor: Colors.green,
           ),
         );
         Navigator.pop(context);
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+        );
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -80,21 +74,35 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF4F7FC);
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF9FAFB), // Consistent background
+      backgroundColor: bgColor,
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           "Personal Information",
           style: TextStyle(
-            color: kMainText,
-            fontWeight: FontWeight.w700,
+            color: textColor,
+            fontWeight: FontWeight.w800,
             fontSize: 18,
           ),
         ),
         centerTitle: true,
         elevation: 0,
-        backgroundColor: const Color(0xFFF9FAFB),
-        iconTheme: const IconThemeData(color: kMainText),
+        backgroundColor: Colors.transparent,
+        leading: IconButton(
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: textColor,
+            size: 20,
+          ),
+          onPressed: () => Navigator.pop(context),
+        ),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -103,51 +111,58 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildSectionTitle("Basic Details"),
+              _buildSectionTitle("Basic Details", subTextColor!),
               _buildProfessionalTextField(
                 label: "Full Name",
                 controller: _nameController,
-                icon: Icons.person_outline,
+                icon: Icons.person_outline_rounded,
+                isDark: isDark,
+                textColor: textColor,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 24),
 
-              _buildSectionTitle("Contact Info"),
+              _buildSectionTitle("Contact Info", subTextColor!),
               _buildProfessionalTextField(
                 label: "Phone Number",
                 controller: _phoneController,
                 icon: Icons.phone_outlined,
                 isNumber: true,
+                isDark: isDark,
+                textColor: textColor,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 24),
 
-              _buildSectionTitle("Location"),
+              _buildSectionTitle("Location", subTextColor),
               _buildProfessionalTextField(
                 label: "Address",
                 controller: _addressController,
                 icon: Icons.location_on_outlined,
                 maxLines: 2,
+                isDark: isDark,
+                textColor: textColor,
               ),
               const SizedBox(height: 40),
 
               SizedBox(
                 width: double.infinity,
+                height: 56,
                 child: ElevatedButton(
                   onPressed: _isLoading ? null : _saveChanges,
                   style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    backgroundColor: kMainText, // Professional Black/Dark Blue
+                    backgroundColor: theme.primaryColor,
+                    foregroundColor: Colors.white,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(16),
                     ),
                   ),
                   child: _isLoading
                       ? const SizedBox(
-                          height: 20,
-                          width: 20,
+                          height: 24,
+                          width: 24,
                           child: CircularProgressIndicator(
                             color: Colors.white,
-                            strokeWidth: 2,
+                            strokeWidth: 2.5,
                           ),
                         )
                       : const Text(
@@ -155,7 +170,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                            letterSpacing: 0.5,
                           ),
                         ),
                 ),
@@ -167,13 +182,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     );
   }
 
-  Widget _buildSectionTitle(String title) {
+  Widget _buildSectionTitle(String title, Color subTextColor) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12, left: 4),
+      padding: const EdgeInsets.only(bottom: 10, left: 4),
       child: Text(
         title.toUpperCase(),
-        style: const TextStyle(
-          color: kSecondaryText,
+        style: TextStyle(
+          color: subTextColor,
           fontSize: 12,
           fontWeight: FontWeight.bold,
           letterSpacing: 1.0,
@@ -188,55 +203,52 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     required IconData icon,
     bool isNumber = false,
     int maxLines = 1,
+    required bool isDark,
+    required Color textColor,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.02),
-            blurRadius: 5,
-            offset: const Offset(0, 2),
-          ),
-        ],
+    final fillColor = isDark ? const Color(0xFF2A2A2A) : Colors.white;
+    final borderColor = isDark ? Colors.white10 : Colors.grey.shade300;
+
+    return TextFormField(
+      controller: controller,
+      keyboardType: isNumber ? TextInputType.phone : TextInputType.text,
+      maxLines: maxLines,
+      style: TextStyle(
+        color: textColor,
+        fontWeight: FontWeight.w600,
+        fontSize: 15,
       ),
-      child: TextFormField(
-        controller: controller,
-        keyboardType: isNumber ? TextInputType.phone : TextInputType.text,
-        maxLines: maxLines,
-        // RULE: The text the user types (Main) is Dark & Bold
-        style: const TextStyle(
-          color: kMainText,
-          fontWeight: FontWeight.w600,
-          fontSize: 15,
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: TextStyle(
+          color: isDark ? Colors.grey[400] : Colors.grey.shade600,
+          fontSize: 14,
         ),
-        decoration: InputDecoration(
-          labelText: label,
-          // RULE: Labels are lighter
-          labelStyle: const TextStyle(color: kSecondaryText, fontSize: 14),
-          prefixIcon: Icon(icon, color: kSecondaryText, size: 20),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: kBorderColor),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: kBorderColor),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: kMainText, width: 1.5),
-          ),
-          filled: true,
-          fillColor: Colors.white,
-          contentPadding: const EdgeInsets.symmetric(
-            vertical: 16,
-            horizontal: 16,
-          ),
+        prefixIcon: Icon(
+          icon,
+          color: isDark ? Colors.grey[400] : Colors.grey.shade600,
+          size: 22,
         ),
-        validator: (val) => val!.isEmpty ? "Required" : null,
+        filled: true,
+        fillColor: fillColor,
+        contentPadding: const EdgeInsets.symmetric(
+          vertical: 16,
+          horizontal: 16,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: borderColor),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: borderColor),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Colors.blueAccent, width: 2),
+        ),
       ),
+      validator: (val) => val!.isEmpty ? "Required" : null,
     );
   }
 }

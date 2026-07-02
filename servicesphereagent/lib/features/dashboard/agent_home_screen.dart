@@ -4,12 +4,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
+import 'package:firebase_messaging/firebase_messaging.dart'; // NEW IMPORT
+
 import 'package:servicesphereagent/features/jobs/screens/job_details_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/my_active_jobs_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/my_completed_jobs_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/job_feed_screen.dart';
 import 'package:servicesphereagent/features/profile/screens/agent_profile_screen.dart';
 import 'package:servicesphereagent/features/wallet/screens/wallet_screen.dart';
+import 'package:servicesphereagent/features/notification/agent_notification_screen.dart'; // NEW IMPORT
 
 class AgentHomeScreen extends StatefulWidget {
   const AgentHomeScreen({super.key});
@@ -35,12 +38,44 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
     super.initState();
     _loadAgentRating();
     _startLocationUpdates();
+    _setupPushNotifications(); // NEW: Grabs FCM token on startup
   }
 
   @override
   void dispose() {
     _locationSubscription?.cancel();
     super.dispose();
+  }
+
+  // ─── PUSH NOTIFICATIONS SETUP ──────────────────────────────────────────────
+
+  Future<void> _setupPushNotifications() async {
+    if (_user == null) return;
+    try {
+      FirebaseMessaging messaging = FirebaseMessaging.instance;
+
+      // Request permission for iOS and Android 13+
+      await messaging.requestPermission(alert: true, badge: true, sound: true);
+
+      // Fetch token
+      String? token = await messaging.getToken();
+      if (token != null) {
+        await FirebaseFirestore.instance
+            .collection('agents')
+            .doc(_user!.uid)
+            .set({'fcmToken': token}, SetOptions(merge: true));
+      }
+
+      // Listen for token refreshes
+      messaging.onTokenRefresh.listen((newToken) async {
+        await FirebaseFirestore.instance
+            .collection('agents')
+            .doc(_user!.uid)
+            .set({'fcmToken': newToken}, SetOptions(merge: true));
+      });
+    } catch (e) {
+      debugPrint('Error setting up FCM: $e');
+    }
   }
 
   // ─── LOAD AGENT RATING ─────────────────────────────────────────────────────
@@ -386,7 +421,7 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
         ],
       ),
       actions: [
-        // Online toggle
+        // ─── ONLINE TOGGLE ───
         Row(
           children: [
             Text(
@@ -410,7 +445,75 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
             ),
           ],
         ),
-        const SizedBox(width: 4),
+
+        // ─── SMART NOTIFICATION BELL ───
+        if (_user != null)
+          StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('serviceRequests')
+                .where('agentId', isEqualTo: _user!.uid)
+                .snapshots(),
+            builder: (context, snapshot) {
+              bool hasNotifications = false;
+
+              if (snapshot.hasData) {
+                final docs = snapshot.data!.docs;
+                hasNotifications = docs.any((doc) {
+                  final data = doc.data() as Map<String, dynamic>;
+                  final status = data['status'] ?? '';
+                  final isHidden = data['isHiddenFromAgent'] == true;
+                  return !isHidden &&
+                      (status == 'accepted' ||
+                          status == 'in_progress' ||
+                          status == 'completed');
+                });
+              }
+
+              return Stack(
+                alignment: Alignment.center,
+                children: [
+                  IconButton(
+                    icon: Icon(
+                      Icons.notifications_none_rounded,
+                      size: 26,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const AgentNotificationScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  if (hasNotifications)
+                    Positioned(
+                      right: 12,
+                      top: 12,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.redAccent,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: isDark
+                                ? const Color(0xFF1E1E1E)
+                                : Colors.white,
+                            width: 2,
+                          ),
+                        ),
+                        constraints: const BoxConstraints(
+                          minWidth: 10,
+                          minHeight: 10,
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        const SizedBox(width: 8),
       ],
     );
   }
