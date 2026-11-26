@@ -509,16 +509,26 @@ exports.cleanupExpiredOTPs = functions.pubsub
 exports.injectJobOTPs = functions.firestore
     .document("serviceRequests/{jobId}")
     .onCreate(async (snap, context) => {
-      const startOtp = generateSecureOTP();
-      const endOtp = generateSecureOTP();
+      const existingData = snap.data() || {};
+      const updates = {};
+
+      if (!existingData.startOtp) {
+        updates.startOtp = generateSecureOTP();
+      }
+      if (!existingData.endOtp) {
+        updates.endOtp = generateSecureOTP();
+      }
+      if (!existingData.paymentStatus) {
+        updates.paymentStatus = "pending";
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return null;
+      }
 
       try {
-        await snap.ref.update({
-          startOtp: startOtp,
-          endOtp: endOtp,
-          paymentStatus: "pending",
-        });
-        console.log("Injected 6-digit Start & End OTPs for job: " + context.params.jobId);
+        await snap.ref.update(updates);
+        console.log("Injected missing 6-digit OTP fields for job: " + context.params.jobId);
       } catch (error) {
         console.error("Error injecting OTPs:", error);
       }
@@ -535,9 +545,10 @@ exports.verifyJobOTP = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError("unauthenticated", "You must be logged in.");
   }
 
-  const jobId = safeString(data.jobId);
-  const otp = safeString(data.otp);
-  const type = safeString(data.type);
+  const payload = data || {};
+  const jobId = safeString(payload.jobId);
+  const otp = safeString(payload.otp);
+  const type = safeString(payload.type);
 
   if (!jobId || !otp || !type) {
     throw new functions.https.HttpsError("invalid-argument", "Missing parameters.");
@@ -564,7 +575,10 @@ exports.verifyJobOTP = functions.https.onCall(async (data, context) => {
     if (jobData.status !== "accepted") {
       throw new functions.https.HttpsError("failed-precondition", "Job is not in the correct state to start.");
     }
-    await jobRef.update({status: "in_progress"});
+    await jobRef.update({
+      status: "in_progress",
+      startedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
     return {success: true, message: "Job started successfully."};
   } else if (type === "end") {
     if (jobData.endOtp !== otp) {
@@ -573,7 +587,10 @@ exports.verifyJobOTP = functions.https.onCall(async (data, context) => {
     if (jobData.paymentStatus !== "paid") {
       throw new functions.https.HttpsError("failed-precondition", "Payment has not been verified yet.");
     }
-    await jobRef.update({status: "completed"});
+    await jobRef.update({
+      status: "completed",
+      completedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
     return {success: true, message: "Job completed successfully."};
   } else {
     throw new functions.https.HttpsError("invalid-argument", "Invalid OTP type.");

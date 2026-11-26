@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:servicesphere/core/utils/otp_helper.dart';
 import 'package:servicesphere/features/booking/location_picker_screen.dart';
 
 class BookServiceScreen extends StatefulWidget {
@@ -351,6 +352,9 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
         'latitude': _selectedGeoPoint!.latitude,
         'longitude': _selectedGeoPoint!.longitude,
         'imageUrl': imageUrl,
+        'startOtp': generateSixDigitOtp(),
+        'endOtp': generateSixDigitOtp(),
+        'paymentStatus': 'pending',
         'isReadByUser': false,
         'isHiddenFromUser': false,
       });

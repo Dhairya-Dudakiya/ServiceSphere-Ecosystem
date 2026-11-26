@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -16,6 +17,7 @@ import 'package:servicesphere/features/notification/notification_screen.dart';
 import 'package:servicesphere/features/rating/rate_agent_screen.dart';
 import 'package:servicesphere/features/chat/chat_screen.dart';
 import 'package:servicesphere/core/services/notification_service.dart';
+import 'package:servicesphere/core/utils/otp_helper.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -24,7 +26,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final User? _user = FirebaseAuth.instance.currentUser;
   final List<ServiceCategory> _homeCategories = getHomeScreenCategories();
 
@@ -37,9 +39,22 @@ class _HomeScreenState extends State<HomeScreen> {
   final Map<String, String> _previousStatuses = {};
   StreamSubscription? _jobListener;
 
+  late final Razorpay _razorpay;
+  String? _processingPaymentJobId;
+  bool _checkoutWentToBackground = false;
+  Timer? _checkoutWatchdogTimer;
+
+  static const String _razorpayKey = 'rzp_test_SgeGtd2j5DHeOf';
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _razorpay = Razorpay();
+    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
+    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
+    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
+
     _filteredCategories = _homeCategories;
     _searchController.addListener(_onSearchChanged);
     _listenForJobUpdates();
@@ -48,11 +63,206 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _checkoutWatchdogTimer?.cancel();
+    _razorpay.clear();
     _searchController.removeListener(_onSearchChanged);
     _searchController.dispose();
     _scrollController.dispose();
     _jobListener?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_processingPaymentJobId == null) return;
+
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _checkoutWentToBackground = true;
+      _checkoutWatchdogTimer?.cancel();
+    } else if (state == AppLifecycleState.resumed &&
+        _checkoutWentToBackground) {
+      // Give Razorpay's activity result a moment to deliver callbacks first;
+      // if none arrive, clear the spinner so the button never stays stuck.
+      _checkoutWatchdogTimer?.cancel();
+      _checkoutWatchdogTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && _processingPaymentJobId != null) {
+          setState(() {
+            _processingPaymentJobId = null;
+            _checkoutWentToBackground = false;
+          });
+        }
+      });
+    }
+  }
+
+  void _clearPaymentState() {
+    _checkoutWatchdogTimer?.cancel();
+    _checkoutWentToBackground = false;
+    if (mounted) {
+      setState(() => _processingPaymentJobId = null);
+    } else {
+      _processingPaymentJobId = null;
+    }
+  }
+
+  void _startOnlinePayment({
+    required String jobId,
+    required String title,
+    required double price,
+  }) {
+    if (_processingPaymentJobId != null) return;
+
+    final int amountInPaise = (price * 100).round();
+    if (amountInPaise < 100) {
+      _showStatusSnackBar(
+        message: 'Invalid payment amount (minimum ₹1).',
+        color: Colors.red,
+        icon: Icons.error_outline_rounded,
+      );
+      return;
+    }
+
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      _showStatusSnackBar(
+        message: 'Online Razorpay checkout is only supported on Android/iOS.',
+        color: Colors.orange,
+        icon: Icons.info_outline_rounded,
+      );
+      return;
+    }
+
+    final rawPhone = FirebaseAuth.instance.currentUser?.phoneNumber?.trim();
+    final rawEmail = FirebaseAuth.instance.currentUser?.email?.trim();
+    final String userPhone =
+        (rawPhone != null && rawPhone.isNotEmpty) ? rawPhone : '9999999999';
+    final String userEmail = (rawEmail != null && rawEmail.isNotEmpty)
+        ? rawEmail
+        : 'customer@servicesphere.com';
+    final String descriptionTitle =
+        title.trim().isNotEmpty ? title.trim() : 'Service Booking';
+
+    setState(() {
+      _processingPaymentJobId = jobId;
+      _checkoutWentToBackground = false;
+    });
+
+    // Safety guard: Razorpay.open is async void, so if CheckoutActivity fails
+    // to launch without throwing synchronously, reset the loading state.
+    _checkoutWatchdogTimer?.cancel();
+    _checkoutWatchdogTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted &&
+          _processingPaymentJobId == jobId &&
+          !_checkoutWentToBackground) {
+        _clearPaymentState();
+        _showStatusSnackBar(
+          message: 'Could not open payment gateway. Please try again.',
+          color: Colors.red,
+          icon: Icons.error_outline_rounded,
+        );
+      }
+    });
+
+    final options = <String, dynamic>{
+      'key': _razorpayKey,
+      'amount': amountInPaise,
+      'currency': 'INR',
+      'name': 'ServiceSphere',
+      'description': 'Payment for $descriptionTitle',
+      'timeout': 120,
+      'theme': {
+        'color': '#0F172A',
+      },
+      'prefill': {
+        'contact': userPhone,
+        'email': userEmail,
+      },
+      'retry': {
+        'enabled': true,
+        'max_count': 1,
+      },
+      'modal': {
+        'confirm_close': true,
+        'animation': true,
+      },
+      'notes': {
+        'jobId': jobId,
+      },
+    };
+
+    try {
+      _razorpay.open(options);
+    } catch (e) {
+      debugPrint('Error opening Razorpay: $e');
+      _clearPaymentState();
+      if (mounted) {
+        _showStatusSnackBar(
+          message: 'Could not launch payment gateway: $e',
+          color: Colors.red,
+          icon: Icons.error_outline_rounded,
+        );
+      }
+    }
+  }
+
+  Future<void> _handlePaymentSuccess(PaymentSuccessResponse response) async {
+    final jobId = _processingPaymentJobId;
+    _clearPaymentState();
+    if (jobId == null) return;
+
+    try {
+      await FirebaseFirestore.instance
+          .collection('serviceRequests')
+          .doc(jobId)
+          .update({
+        'paymentStatus': 'paid',
+        'paymentMethod': 'online',
+        'razorpayPaymentId': response.paymentId ?? '',
+      });
+      if (mounted) {
+        _showStatusSnackBar(
+          message: 'Payment Successful!',
+          color: Colors.green,
+          icon: Icons.check_circle_rounded,
+        );
+      }
+    } catch (e) {
+      debugPrint('Error updating payment status: $e');
+      if (mounted) {
+        _showStatusSnackBar(
+          message:
+              'Payment captured (${response.paymentId ?? ''}), updating status failed. Please refresh.',
+          color: Colors.orange,
+          icon: Icons.warning_amber_rounded,
+        );
+      }
+    }
+  }
+
+  void _handlePaymentError(PaymentFailureResponse response) {
+    _clearPaymentState();
+    if (!mounted) return;
+    final msg = (response.message != null && response.message!.trim().isNotEmpty)
+        ? response.message!.trim()
+        : 'Payment cancelled or failed.';
+    _showStatusSnackBar(
+      message: 'Payment Failed: $msg',
+      color: Colors.red,
+      icon: Icons.error_outline_rounded,
+    );
+  }
+
+  void _handleExternalWallet(ExternalWalletResponse response) {
+    _clearPaymentState();
+    if (!mounted) return;
+    _showStatusSnackBar(
+      message: 'External Wallet Selected: ${response.walletName ?? 'Wallet'}',
+      color: Colors.blue,
+      icon: Icons.account_balance_wallet_rounded,
+    );
   }
 
   void _onSearchChanged() {
@@ -333,7 +543,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: isDark ? Colors.white : Colors.black87)),
               ),
             ),
-            _ActiveBookingsSliver(userId: _user?.uid),
+            _ActiveBookingsSliver(
+              userId: _user?.uid,
+              processingPaymentJobId: _processingPaymentJobId,
+              onPayOnline: _startOnlinePayment,
+            ),
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 100)),
         ],
@@ -600,7 +814,18 @@ class _ServiceCard extends StatelessWidget {
 
 class _ActiveBookingsSliver extends StatelessWidget {
   final String? userId;
-  const _ActiveBookingsSliver({required this.userId});
+  final String? processingPaymentJobId;
+  final void Function({
+    required String jobId,
+    required String title,
+    required double price,
+  }) onPayOnline;
+
+  const _ActiveBookingsSliver({
+    required this.userId,
+    required this.processingPaymentJobId,
+    required this.onPayOnline,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -637,9 +862,20 @@ class _ActiveBookingsSliver extends StatelessWidget {
             (context, index) {
               final doc = docs[index];
               final data = doc.data() as Map<String, dynamic>;
+              final title = (data['title'] ?? 'Service').toString();
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: BookingCard(data: data, jobId: doc.id),
+                child: BookingCard(
+                  key: ValueKey(doc.id),
+                  data: data,
+                  jobId: doc.id,
+                  isProcessingPayment: processingPaymentJobId == doc.id,
+                  onPayOnline: (price) => onPayOnline(
+                    jobId: doc.id,
+                    title: title,
+                    price: price,
+                  ),
+                ),
               );
             },
             childCount: docs.length,
@@ -686,114 +922,23 @@ class _EmptyStateCard extends StatelessWidget {
 class BookingCard extends StatefulWidget {
   final Map<String, dynamic> data;
   final String jobId;
+  final bool isProcessingPayment;
+  final ValueChanged<double> onPayOnline;
 
-  const BookingCard({super.key, required this.data, required this.jobId});
+  const BookingCard({
+    super.key,
+    required this.data,
+    required this.jobId,
+    required this.isProcessingPayment,
+    required this.onPayOnline,
+  });
 
   @override
   State<BookingCard> createState() => _BookingCardState();
 }
 
 class _BookingCardState extends State<BookingCard> {
-  late Razorpay _razorpay;
-  bool _isProcessingPayment = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _razorpay = Razorpay();
-    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
-    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
-    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
-  }
-
-  @override
-  void dispose() {
-    _razorpay.clear();
-    super.dispose();
-  }
-
-  // ─── RAZORPAY LOGIC ────────────────────────────────────────────────────────
-
-  void _openCheckout(double price) {
-    setState(() => _isProcessingPayment = true);
-
-    // Fallbacks are required: Razorpay UI might fail to load the bottom sheet
-    // if contact/email are completely empty.
-    final String userPhone =
-        FirebaseAuth.instance.currentUser?.phoneNumber ?? '9999999999';
-    final String userEmail = FirebaseAuth.instance.currentUser?.email ??
-        'customer@servicesphere.com';
-
-    var options = {
-      'key': 'rzp_test_SgeGtd2j5DHeOf', // Your exact Test Key
-      'amount': (price * 100).toInt(), // Razorpay expects paise (₹100 = 10000)
-      'name': 'ServiceSphere',
-      'description': 'Payment for ${widget.data['title']}',
-      'timeout': 120, // 2 minutes timeout
-      'theme': {
-        'color': '#0F172A', // Matches your Deep Navy Admin HQ theme!
-      },
-      'prefill': {
-        'contact': userPhone,
-        'email': userEmail,
-      },
-      'notes': {
-        'jobId': widget.jobId, // This triggers your Cloud Function Webhook
-      },
-    };
-
-    try {
-      _razorpay.open(options);
-    } catch (e) {
-      setState(() => _isProcessingPayment = false);
-      debugPrint('Error opening Razorpay: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not launch payment gateway: $e')),
-        );
-      }
-    }
-  }
-
-  void _handlePaymentSuccess(PaymentSuccessResponse response) async {
-    // The Webhook handles the agent payout, but we update locally for instant UI response
-    try {
-      await FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .doc(widget.jobId)
-          .update({
-        'paymentStatus': 'paid',
-        'razorpayPaymentId': response.paymentId,
-      });
-      if (mounted) {
-        setState(() => _isProcessingPayment = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Payment Successful!'),
-              backgroundColor: Colors.green),
-        );
-      }
-    } catch (e) {
-      setState(() => _isProcessingPayment = false);
-    }
-  }
-
-  void _handlePaymentError(PaymentFailureResponse response) {
-    setState(() => _isProcessingPayment = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text('Payment Failed: ${response.message}'),
-          backgroundColor: Colors.red),
-    );
-  }
-
-  void _handleExternalWallet(ExternalWalletResponse response) {
-    setState(() => _isProcessingPayment = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-          content: Text('External Wallet Selected: ${response.walletName}')),
-    );
-  }
+  bool _isEnsuringOtp = false;
 
   // ─── ACTIONS ───────────────────────────────────────────────────────────────
 
@@ -811,13 +956,23 @@ class _BookingCardState extends State<BookingCard> {
 
   Future<void> _acceptQuote(BuildContext context) async {
     try {
+      final existingStartOtp = widget.data['startOtp']?.toString() ?? '';
+      final existingEndOtp = widget.data['endOtp']?.toString() ?? '';
+      final Map<String, dynamic> updates = {
+        'status': 'accepted',
+        'acceptedAt': FieldValue.serverTimestamp(),
+      };
+      if (existingStartOtp.isEmpty) {
+        updates['startOtp'] = generateSixDigitOtp();
+      }
+      if (existingEndOtp.isEmpty) {
+        updates['endOtp'] = generateSixDigitOtp();
+      }
+
       await FirebaseFirestore.instance
           .collection('serviceRequests')
           .doc(widget.jobId)
-          .update({
-        'status': 'accepted',
-        'acceptedAt': FieldValue.serverTimestamp(),
-      });
+          .update(updates);
       if (context.mounted)
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('Quote Accepted! ✅'), backgroundColor: Colors.green));
@@ -825,6 +980,43 @@ class _BookingCardState extends State<BookingCard> {
       if (context.mounted)
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Error: $e')));
+    }
+  }
+
+  /// Backfills missing OTPs on jobs that were created before client-side OTP
+  /// generation or when the `injectJobOTPs` Cloud Function did not run.
+  Future<void> _ensureJobOtpsIfMissing() async {
+    if (_isEnsuringOtp) return;
+    _isEnsuringOtp = true;
+    try {
+      final docRef = FirebaseFirestore.instance
+          .collection('serviceRequests')
+          .doc(widget.jobId);
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final snap = await transaction.get(docRef);
+        if (!snap.exists) return;
+        final data = snap.data() ?? {};
+        final Map<String, dynamic> updates = {};
+        final existingStart = data['startOtp']?.toString() ?? '';
+        final existingEnd = data['endOtp']?.toString() ?? '';
+        if (existingStart.isEmpty) {
+          updates['startOtp'] = generateSixDigitOtp();
+        }
+        if (existingEnd.isEmpty) {
+          updates['endOtp'] = generateSixDigitOtp();
+        }
+        if (updates.isNotEmpty) {
+          transaction.update(docRef, updates);
+        }
+      });
+    } catch (e) {
+      debugPrint('Error ensuring job OTPs: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isEnsuringOtp = false);
+      } else {
+        _isEnsuringOtp = false;
+      }
     }
   }
 
@@ -910,9 +1102,18 @@ class _BookingCardState extends State<BookingCard> {
     final double? agentRating = widget.data['agentRating']?.toDouble();
     final bool isRated = widget.data['isRated'] ?? false;
 
-    // Read the securely injected OTPs from the database
-    final String? startOtp = widget.data['startOtp'];
-    final String? endOtp = widget.data['endOtp'];
+    // Read the OTPs from the database (converted safely in case stored non-string)
+    final String? startOtp = widget.data['startOtp']?.toString();
+    final String? endOtp = widget.data['endOtp']?.toString();
+    final bool hasStartOtp = startOtp != null && startOtp.isNotEmpty;
+    final bool hasEndOtp = endOtp != null && endOtp.isNotEmpty;
+
+    if ((status == 'accepted' && !hasStartOtp) ||
+        (status == 'in_progress' && paymentStatus == 'paid' && !hasEndOtp)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _ensureJobOtpsIfMissing();
+      });
+    }
 
     final String dateStr = timestamp != null
         ? DateFormat('MMM d, h:mm a').format(timestamp.toDate())
@@ -1007,18 +1208,21 @@ class _BookingCardState extends State<BookingCard> {
           if (status == 'pending_approval') _buildQuoteSection(context, price),
 
           // Show START OTP when agent is arriving
-          if (status == 'accepted' && startOtp != null)
-            _buildOtpSection('Start Code', startOtp, Colors.blue),
+          if (status == 'accepted')
+            hasStartOtp
+                ? _buildOtpSection('Start Code', startOtp, Colors.blue)
+                : _buildOtpLoadingSection('Generating Start Code...', Colors.blue),
 
           // Show RAZORPAY CHECKOUT when payment is requested
           if (status == 'in_progress' && paymentStatus == 'pending_payment')
             _buildPaymentSection(price),
 
           // Show END OTP when payment is verified
-          if (status == 'in_progress' &&
-              paymentStatus == 'paid' &&
-              endOtp != null)
-            _buildOtpSection('Completion Code', endOtp, Colors.green),
+          if (status == 'in_progress' && paymentStatus == 'paid')
+            hasEndOtp
+                ? _buildOtpSection('Completion Code', endOtp, Colors.green)
+                : _buildOtpLoadingSection(
+                    'Generating Completion Code...', Colors.green),
 
           // ── AGENT INFO SECTION ─────────────────────────────────────────
           if ((status == 'accepted' ||
@@ -1117,6 +1321,40 @@ class _BookingCardState extends State<BookingCard> {
     );
   }
 
+  Widget _buildOtpLoadingSection(String message, MaterialColor color) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+      decoration: BoxDecoration(
+        color: color.shade50,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.shade200, width: 1.5),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: color.shade700,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            message,
+            style: TextStyle(
+              color: color.shade800,
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildOtpSection(String label, String otp, MaterialColor color) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -1182,9 +1420,10 @@ class _BookingCardState extends State<BookingCard> {
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed:
-                  _isProcessingPayment ? null : () => _openCheckout(price),
-              icon: _isProcessingPayment
+              onPressed: widget.isProcessingPayment
+                  ? null
+                  : () => widget.onPayOnline(price),
+              icon: widget.isProcessingPayment
                   ? const SizedBox(
                       width: 20,
                       height: 20,

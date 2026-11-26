@@ -12,6 +12,7 @@ import '../../categories/screens/categories_screen.dart';
 import '../../agents/screens/all_agents_screen.dart';
 import '../../job/screens/active_jobs_screen.dart';
 import 'revenue_details_screen.dart';
+import 'payouts_screen.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -44,7 +45,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-
     final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F7FC);
 
     return Scaffold(
@@ -126,6 +126,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   3,
                   "Categories",
                   Icons.category_rounded,
+                  isDark,
+                  textColor,
+                ),
+                _buildDrawerItem(
+                  4,
+                  "Payout Requests",
+                  Icons.payments_rounded,
                   isDark,
                   textColor,
                 ),
@@ -211,6 +218,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         return const AllJobsScreen();
       case 3:
         return const CategoriesScreen();
+      case 4:
+        return const PayoutsScreen();
       default:
         return const Center(child: Text("Page Not Found"));
     }
@@ -255,19 +264,24 @@ class _DashboardHome extends StatelessWidget {
             for (var doc in jobSnapshot.data!.docs) {
               final data = doc.data() as Map<String, dynamic>;
               final status = data['status'];
-              final price = (data['price'] ?? 0).toDouble();
+
+              // FIX 1: Robust String/Num parsing to prevent crash loops
+              final price = double.tryParse(data['price'].toString()) ?? 0.0;
 
               if ([
                 'accepted',
                 'in_progress',
                 'pending_approval',
-              ].contains(status))
+              ].contains(status)) {
                 activeJobs++;
+              }
 
               if (status == 'completed') {
                 double commission = price * 0.10;
                 totalRevenue += commission;
-                if (data['completedAt'] != null) {
+
+                if (data['completedAt'] != null &&
+                    data['completedAt'] is Timestamp) {
                   completedJobs.add({
                     'date': (data['completedAt'] as Timestamp).toDate(),
                     'revenue': commission,
@@ -279,8 +293,9 @@ class _DashboardHome extends StatelessWidget {
             for (var doc in agentSnapshot.data!.docs) {
               final data = doc.data() as Map<String, dynamic>;
               if (data['verificationSubmitted'] == true &&
-                  data['isVerified'] == false)
+                  data['isVerified'] == false) {
                 pendingAgents++;
+              }
             }
 
             completedJobs.sort(
@@ -306,9 +321,7 @@ class _DashboardHome extends StatelessWidget {
                   expandedHeight: 120.0,
                   floating: true,
                   pinned: true,
-                  backgroundColor: const Color(
-                    0xFF0F172A,
-                  ), // Keep signature dark header
+                  backgroundColor: const Color(0xFF0F172A),
                   elevation: 0,
                   iconTheme: const IconThemeData(color: Colors.white),
                   flexibleSpace: FlexibleSpaceBar(
@@ -692,7 +705,7 @@ class _DashboardHome extends StatelessWidget {
                       return const SliverToBoxAdapter(
                         child: Center(child: CircularProgressIndicator()),
                       );
-                    if (recentJobs.data!.docs.isEmpty)
+                    if (recentJobs.data!.docs.isEmpty) {
                       return SliverToBoxAdapter(
                         child: Center(
                           child: Text(
@@ -701,6 +714,7 @@ class _DashboardHome extends StatelessWidget {
                           ),
                         ),
                       );
+                    }
 
                     return SliverList(
                       delegate: SliverChildBuilderDelegate((context, index) {
@@ -858,9 +872,10 @@ class _DashboardHome extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // FIX 2: Removed 'begin: 0' so it animates from its current value cleanly on re-streams
               TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0, end: value),
-                duration: const Duration(milliseconds: 1500),
+                tween: Tween<double>(end: value),
+                duration: const Duration(milliseconds: 1000),
                 curve: Curves.easeOutCubic,
                 builder: (context, animValue, child) {
                   String displayStr = isCurrency

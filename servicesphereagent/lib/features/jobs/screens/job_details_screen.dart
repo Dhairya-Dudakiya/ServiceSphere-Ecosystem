@@ -172,15 +172,27 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
   }
 
-  // ─── VERIFY OTP (CLOUD FUNCTION) ───────────────────────────────────────────
+  // ─── VERIFY OTP (CLOUD FUNCTION WITH FIRESTORE FALLBACK) ──────────────────
 
-  Future<void> _verifyAgentOTP(String otp, String type) async {
+  Future<String?> _verifyAgentOTP(
+    String otp,
+    String type,
+    BuildContext sheetContext,
+  ) async {
+    final rootNavigator = Navigator.of(sheetContext, rootNavigator: true);
     showDialog(
-      context: context,
+      context: sheetContext,
       barrierDismissible: false,
-      builder: (context) =>
+      useRootNavigator: true,
+      builder: (_) =>
           const Center(child: CircularProgressIndicator(color: Colors.green)),
     );
+
+    void closeLoadingSpinner() {
+      if (mounted && rootNavigator.canPop()) {
+        rootNavigator.pop();
+      }
+    }
 
     try {
       final HttpsCallable callable = FirebaseFunctions.instance.httpsCallable(
@@ -192,35 +204,131 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
         'type': type,
       });
 
-      if (!mounted) return;
-      Navigator.pop(context); // Close loading spinner
-      Navigator.pop(context); // Close bottom sheet
+      closeLoadingSpinner();
+      if (!mounted) return null;
 
       if (response.data['success'] == true) {
+        if (sheetContext.mounted) Navigator.pop(sheetContext);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(response.data['message']),
+            content: Text(
+              response.data['message']?.toString() ?? 'Verified successfully.',
+            ),
             backgroundColor: Colors.green,
             behavior: SnackBarBehavior.floating,
           ),
         );
+        return null;
       }
+      return response.data['message']?.toString() ?? 'Verification failed.';
     } on FirebaseFunctionsException catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context); // Close loading spinner
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message ?? 'Verification failed'),
-          backgroundColor: Colors.redAccent,
-          behavior: SnackBarBehavior.floating,
-        ),
+      debugPrint(
+        'verifyJobOTP failed [${e.code}]: ${e.message} details=${e.details}',
       );
+
+      // Fall back to direct Firestore verification when the Cloud Function is
+      // not deployed or returns a generic internal/transport error.
+      if (const {
+        'internal',
+        'not-found',
+        'unavailable',
+        'unimplemented',
+      }.contains(e.code)) {
+        final fallbackError = await _verifyOtpViaFirestore(otp, type);
+        closeLoadingSpinner();
+        if (!mounted) return null;
+
+        if (fallbackError == null) {
+          if (sheetContext.mounted) Navigator.pop(sheetContext);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                type == 'start'
+                    ? 'Job started successfully.'
+                    : 'Job completed successfully.',
+              ),
+              backgroundColor: Colors.green,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          return null;
+        }
+        return fallbackError;
+      }
+
+      closeLoadingSpinner();
+      return e.message ?? 'Verification failed.';
+    } catch (e) {
+      debugPrint('verifyJobOTP unexpected error: $e');
+      closeLoadingSpinner();
+      return 'Verification failed: $e';
+    }
+  }
+
+  /// Direct Firestore verification fallback used when `verifyJobOTP` is not
+  /// deployed or unreachable. Returns `null` on success or an error message.
+  Future<String?> _verifyOtpViaFirestore(String otp, String type) async {
+    try {
+      final jobRef = FirebaseFirestore.instance
+          .collection('serviceRequests')
+          .doc(widget.jobId);
+      final jobDoc = await jobRef.get();
+      if (!jobDoc.exists) {
+        return 'Job not found.';
+      }
+
+      final jobData = jobDoc.data() ?? {};
+      if (jobData['agentId'] != _currentUid) {
+        return 'You are not assigned to this job.';
+      }
+
+      final trimmedOtp = otp.trim();
+      if (type == 'start') {
+        final expectedOtp = jobData['startOtp']?.toString().trim() ?? '';
+        if (expectedOtp.isEmpty) {
+          return 'Start OTP is not available for this job yet.';
+        }
+        if (expectedOtp != trimmedOtp) {
+          return 'Incorrect Start OTP.';
+        }
+        if (jobData['status'] != 'accepted') {
+          return 'Job is not in the correct state to start.';
+        }
+        await jobRef.update({
+          'status': 'in_progress',
+          'startedAt': FieldValue.serverTimestamp(),
+        });
+        return null;
+      } else if (type == 'end') {
+        final expectedOtp = jobData['endOtp']?.toString().trim() ?? '';
+        if (expectedOtp.isEmpty) {
+          return 'Completion OTP is not available for this job yet.';
+        }
+        if (expectedOtp != trimmedOtp) {
+          return 'Incorrect Completion OTP.';
+        }
+        if (jobData['paymentStatus'] != 'paid') {
+          return 'Payment has not been verified yet.';
+        }
+        await jobRef.update({
+          'status': 'completed',
+          'completedAt': FieldValue.serverTimestamp(),
+        });
+        return null;
+      }
+
+      return 'Invalid OTP type.';
+    } catch (e) {
+      return 'Could not verify OTP: $e';
     }
   }
 
   // ─── OTP BOTTOM SHEET UI ───────────────────────────────────────────────────
 
   void _showOtpVerificationSheet(String type) {
+    final pinController = TextEditingController();
+    String? errorMessage;
+
     final defaultPinTheme = PinTheme(
       width: 50,
       height: 60,
@@ -243,59 +351,119 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (context) {
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom + 32,
-            top: 32,
-            left: 24,
-            right: 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 40,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade300,
-                  borderRadius: BorderRadius.circular(10),
-                ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 32,
+                top: 32,
+                left: 24,
+                right: 24,
               ),
-              const SizedBox(height: 24),
-              Text(
-                type == 'start'
-                    ? 'Verify Start Code'
-                    : 'Verify Completion Code',
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Text(
+                    type == 'start'
+                        ? 'Verify Start Code'
+                        : 'Verify Completion Code',
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    type == 'start'
+                        ? 'Ask the customer for the 6-digit START code on their app.'
+                        : 'Ask the customer for the final 6-digit END code to finish the job.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+                  ),
+                  const SizedBox(height: 32),
+                  Pinput(
+                    controller: pinController,
+                    length: 6,
+                    defaultPinTheme: defaultPinTheme,
+                    focusedPinTheme: defaultPinTheme.copyDecorationWith(
+                      border: Border.all(
+                        color: Colors.green.shade600,
+                        width: 2,
+                      ),
+                    ),
+                    onChanged: (_) {
+                      if (errorMessage != null) {
+                        setSheetState(() => errorMessage = null);
+                      }
+                    },
+                    onCompleted: (pin) async {
+                      final err = await _verifyAgentOTP(
+                        pin,
+                        type,
+                        sheetContext,
+                      );
+                      if (err != null && sheetContext.mounted) {
+                        pinController.clear();
+                        setSheetState(() => errorMessage = err);
+                      }
+                    },
+                  ),
+                  if (errorMessage != null) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.redAccent.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: Colors.redAccent.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.error_outline_rounded,
+                            color: Colors.redAccent,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              errorMessage!,
+                              style: const TextStyle(
+                                color: Colors.redAccent,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                type == 'start'
-                    ? 'Ask the customer for the 6-digit START code on their app.'
-                    : 'Ask the customer for the final 6-digit END code to finish the job.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
-              ),
-              const SizedBox(height: 32),
-              Pinput(
-                length: 6,
-                defaultPinTheme: defaultPinTheme,
-                focusedPinTheme: defaultPinTheme.copyDecorationWith(
-                  border: Border.all(color: Colors.green.shade600, width: 2),
-                ),
-                onCompleted: (pin) => _verifyAgentOTP(pin, type),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
-    );
+    ).whenComplete(pinController.dispose);
   }
 
   // ─── CANCEL JOB ────────────────────────────────────────────────────────────

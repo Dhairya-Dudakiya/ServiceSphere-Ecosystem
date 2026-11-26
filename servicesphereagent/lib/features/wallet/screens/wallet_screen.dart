@@ -399,7 +399,7 @@ class _WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  // ─── PROCESS WITHDRAWAL ─────────────────────────────────────────────────────
+  // ─── PROCESS WITHDRAWAL (UPDATED WITH SHARED ID) ────────────────────────────
 
   Future<void> _processWithdrawal(double amount) async {
     if (_user == null) return;
@@ -407,16 +407,22 @@ class _WalletScreenState extends State<WalletScreen> {
     try {
       final batch = FirebaseFirestore.instance.batch();
 
-      // Deduct from wallet
+      // Deduct from wallet (Escrow Freeze)
       final agentRef = FirebaseFirestore.instance
           .collection('agents')
           .doc(_user!.uid);
       batch.update(agentRef, {'walletBalance': FieldValue.increment(-amount)});
 
-      // Log withdrawal request
+      // 👇 NEW: Generate ONE shared ID for both collections
+      final sharedId = FirebaseFirestore.instance
+          .collection('withdrawals')
+          .doc()
+          .id;
+
+      // Log withdrawal request (Agent UI) using sharedId
       final txRef = FirebaseFirestore.instance
           .collection('walletTransactions')
-          .doc();
+          .doc(sharedId);
       batch.set(txRef, {
         'agentId': _user!.uid,
         'amount': amount,
@@ -426,10 +432,10 @@ class _WalletScreenState extends State<WalletScreen> {
         'status': 'pending',
       });
 
-      // Create withdrawal request for admin to process
+      // Create withdrawal request (Admin UI) using sharedId
       final withdrawRef = FirebaseFirestore.instance
-          .collection('withdrawalRequests')
-          .doc();
+          .collection('withdrawals')
+          .doc(sharedId);
       batch.set(withdrawRef, {
         'agentId': _user!.uid,
         'agentName': _user!.displayName ?? 'Agent',
