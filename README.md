@@ -47,6 +47,15 @@ ServiceSphere provides a dual-app ecosystem:
 
 ---
 
+## 🧠 Technical Challenges Conquered
+
+Building a multi-sided marketplace requires precise data synchronization and scalable state management. 
+* **Real-Time Job Dispatch:** Engineered a "Broadcast-and-Claim" system utilizing Firebase Cloud Functions and Firestore real-time listeners. When a user requests a service, the backend instantly calculates proximity and broadcasts the job to all online, qualified agents within the radius. The first to claim it locks the transaction, utilizing Firestore transactions to prevent double-booking.
+* **State Management Strategy:** Implemented **Provider** paired with an **MVVM (Model-View-ViewModel)** architecture. This decoupled the UI from the heavy backend business logic, ensuring smooth 60fps scrolling even when live-tracking agents on the map.
+* **Secure Ecosystem:** Handled complex role-based access control (RBAC) across three distinct interfaces (User, Agent, Admin) using custom Firebase Auth claims.
+
+---
+
 ## 🛠️ Tech Stack
 
 | Component | Technology |
@@ -60,7 +69,23 @@ ServiceSphere provides a dual-app ecosystem:
 
 ---
 
-> “Code is like humor. When you have to explain it, it’s bad.” – Cory House
+## 📂 Explore My Other Work
 
+I specialize in end-to-end Flutter development. Check out my other featured project:
+* **[PharmaFinder](https://github.com/Dhairya-Dudakiya/PharmaFinder-Ecosystem):** A medical store discovery and delivery platform featuring distinct User, Admin, and Rider interfaces.
+
+---
+
+## 👨‍💻 About the Developer
+
+Hi, I'm Dhairya Dudakiya. I hold a B.Tech in Computer Engineering and currently work as a **Freelance Flutter Developer**. I specialize in building complex, cross-platform mobile ecosystems from architecture planning to final app store deployment. 
+
+📫 **Open for Freelance Projects:** If you need a custom mobile solution, an MVP, or backend integration, let's connect! 
+* **LinkedIn:** [dhaiirya-dudakiya](https://www.linkedin.com/in/dhaiirya-dudakiya)
+* **Email:** [dhairyadudakiya52056@gmail.com](mailto:dhairyadudakiya52056@gmail.com)
+
+---
+
+> “Code is like humor. When you have to explain it, it’s bad.” – Cory House
 
 Thanks for visiting! 🚀
