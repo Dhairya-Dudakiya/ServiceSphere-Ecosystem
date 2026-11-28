@@ -3,8 +3,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 
@@ -12,12 +10,12 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:servicesphere/features/profile/screens/profile_screen.dart';
 import 'package:servicesphere/features/home/models/service_category_model.dart';
 import 'package:servicesphere/features/home/screens/all_categories_screen.dart';
+import 'package:servicesphere/features/home/screens/agent_list_screen.dart';
 import 'package:servicesphere/features/booking/book_service_screen.dart';
+import 'package:servicesphere/features/jobs/screens/my_bookings_screen.dart';
+import 'package:servicesphere/features/jobs/widgets/booking_card.dart';
 import 'package:servicesphere/features/notification/notification_screen.dart';
-import 'package:servicesphere/features/rating/rate_agent_screen.dart';
-import 'package:servicesphere/features/chat/chat_screen.dart';
 import 'package:servicesphere/core/services/notification_service.dart';
-import 'package:servicesphere/core/utils/otp_helper.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -28,15 +26,15 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final User? _user = FirebaseAuth.instance.currentUser;
-  final List<ServiceCategory> _homeCategories = getHomeScreenCategories();
 
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
-  List<ServiceCategory> _filteredCategories = [];
   String _searchQuery = '';
 
   final Map<String, String> _previousStatuses = {};
+  final Map<String, int> _previousQuoteCounts = {};
+  final Map<String, String> _previousPaymentStatuses = {};
   StreamSubscription? _jobListener;
 
   late final Razorpay _razorpay;
@@ -55,7 +53,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
     _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
 
-    _filteredCategories = _homeCategories;
     _searchController.addListener(_onSearchChanged);
     _listenForJobUpdates();
     _checkAndShowWelcome();
@@ -267,14 +264,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _onSearchChanged() {
     final query = _searchController.text.toLowerCase().trim();
-    setState(() {
-      _searchQuery = query;
-      _filteredCategories = query.isEmpty
-          ? _homeCategories
-          : _homeCategories.where((c) {
-              return c.name.toLowerCase().contains(query);
-            }).toList();
-    });
+    if (query != _searchQuery) {
+      setState(() => _searchQuery = query);
+    }
   }
 
   Future<void> _checkAndShowWelcome() async {
@@ -325,29 +317,100 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
 
       for (final change in snapshot.docChanges) {
+        final data = change.doc.data();
+        if (data == null) continue;
+        final jobId = change.doc.id;
+        final newStatus = (data['status'] ?? '').toString();
+        final int newQuoteCount = (data['quoteCount'] as num?)?.toInt() ?? 0;
+        final String newPaymentStatus =
+            (data['paymentStatus'] ?? 'pending').toString();
+
+        if (change.type == DocumentChangeType.added) {
+          _previousStatuses[jobId] = newStatus;
+          _previousQuoteCounts[jobId] = newQuoteCount;
+          _previousPaymentStatuses[jobId] = newPaymentStatus;
+          continue;
+        }
         if (change.type != DocumentChangeType.modified) continue;
 
-        final data = change.doc.data() as Map<String, dynamic>;
-        final newStatus = data['status'] as String?;
-        final jobId = change.doc.id;
-        final title = data['title'] ?? 'Service';
+        final String title = (data['title'] ?? 'Service').toString();
+        final String? previousStatus = _previousStatuses[jobId];
+        final int previousQuoteCount =
+            _previousQuoteCounts[jobId] ?? newQuoteCount;
+        final String? previousPaymentStatus =
+            _previousPaymentStatuses[jobId];
 
-        final previousStatus = _previousStatuses[jobId];
-
-        if (previousStatus != null && previousStatus != newStatus && mounted) {
+        if (newQuoteCount > previousQuoteCount) {
+          _showStatusSnackBar(
+            message: "New quote received for '$title'",
+            color: Colors.purple,
+            icon: Icons.attach_money,
+          );
+          NotificationService().showSystemAlert(
+            title: 'New Quote Received!',
+            body: "An agent submitted a quote for '$title'. Tap to review.",
+            jobId: jobId,
+          );
+        } else if (previousStatus != null && previousStatus != newStatus) {
           if (newStatus == 'accepted') {
             _showStatusSnackBar(
-                message: "Agent accepted: '$title'",
-                color: Colors.green,
-                icon: Icons.check_circle);
+              message: "Agent accepted: '$title'",
+              color: Colors.green,
+              icon: Icons.check_circle,
+            );
+            NotificationService().showSystemAlert(
+              title: 'Agent Assigned!',
+              body:
+                  "${data['agentName'] ?? 'An agent'} is confirmed for '$title'.",
+              jobId: jobId,
+            );
           } else if (newStatus == 'pending_approval') {
             _showStatusSnackBar(
-                message: "New quote received for '$title'",
-                color: Colors.purple,
-                icon: Icons.attach_money);
+              message: "New quote received for '$title'",
+              color: Colors.purple,
+              icon: Icons.attach_money,
+            );
+            NotificationService().showSystemAlert(
+              title: 'New Quote Received!',
+              body: "Check '$title' to accept or decline the quote.",
+              jobId: jobId,
+            );
+          } else if (newStatus == 'in_progress') {
+            NotificationService().showSystemAlert(
+              title: 'Service Started',
+              body: "Work on '$title' has begun.",
+              jobId: jobId,
+            );
+          } else if (newStatus == 'completed') {
+            _showStatusSnackBar(
+              message: "Job completed: '$title'",
+              color: Colors.teal,
+              icon: Icons.task_alt_rounded,
+            );
+            NotificationService().showSystemAlert(
+              title: 'Job Completed!',
+              body: "Your service '$title' is complete. Please rate your agent!",
+              jobId: jobId,
+            );
           }
+        } else if (previousPaymentStatus != null &&
+            previousPaymentStatus != 'pending_payment' &&
+            newPaymentStatus == 'pending_payment') {
+          _showStatusSnackBar(
+            message: "Payment requested for '$title'",
+            color: Colors.indigo,
+            icon: Icons.payments_rounded,
+          );
+          NotificationService().showSystemAlert(
+            title: 'Payment Requested',
+            body: "The agent finished '$title'. Tap to pay now.",
+            jobId: jobId,
+          );
         }
-        if (newStatus != null) _previousStatuses[jobId] = newStatus;
+
+        _previousStatuses[jobId] = newStatus;
+        _previousQuoteCounts[jobId] = newQuoteCount;
+        _previousPaymentStatuses[jobId] = newPaymentStatus;
       }
     });
   }
@@ -463,12 +526,64 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (_searchQuery.isEmpty)
             const SliverToBoxAdapter(
               child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: _PromoBanner()),
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _PromoBanner(),
+              ),
+            ),
+          if (_searchQuery.isEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                child: InkWell(
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AgentListScreen()),
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.2),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.verified_user_rounded,
+                          color: theme.colorScheme.primary,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Browse Verified Experts & Request Directly',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                              color: isDark ? Colors.white : Colors.black87,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          size: 14,
+                          color: Colors.grey[500],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 28, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -477,70 +592,123 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ? 'What do you need help with?'
                         : 'Search Results',
                     style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.white : Colors.black87),
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
                   ),
                   if (_searchQuery.isEmpty)
                     GestureDetector(
                       onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const AllCategoriesScreen())),
-                      child: Text('See all',
-                          style: TextStyle(
-                              fontSize: 13,
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.w600)),
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const AllCategoriesScreen(),
+                        ),
+                      ),
+                      child: Text(
+                        'See all',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: theme.colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                 ],
               ),
             ),
           ),
-          if (_filteredCategories.isEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Center(
-                  child: Column(
-                    children: [
-                      Icon(Icons.search_off_rounded,
-                          size: 48, color: Colors.grey[300]),
-                      const SizedBox(height: 12),
-                      Text("No services found for '$_searchQuery'",
-                          style:
-                              TextStyle(color: Colors.grey[500], fontSize: 14)),
-                    ],
+          StreamBuilder<List<ServiceCategory>>(
+            stream: streamServiceCategories(),
+            initialData: allServiceCategories,
+            builder: (context, catSnapshot) {
+              final allCats = catSnapshot.data ?? allServiceCategories;
+              final visibleCats = _searchQuery.isEmpty
+                  ? buildHomeGridCategories(allCats)
+                  : allCats
+                        .where(
+                          (c) => c.name.toLowerCase().contains(_searchQuery),
+                        )
+                        .toList();
+
+              if (visibleCats.isEmpty) {
+                return SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Center(
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.search_off_rounded,
+                            size: 48,
+                            color: Colors.grey[300],
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            "No services found for '$_searchQuery'",
+                            style: TextStyle(
+                              color: Colors.grey[500],
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              return SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverGrid(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    crossAxisSpacing: 12,
+                    mainAxisSpacing: 16,
+                    childAspectRatio: 0.75,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) =>
+                        _ServiceCard(category: visibleCats[index]),
+                    childCount: visibleCats.length,
                   ),
                 ),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 4,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 16,
-                  childAspectRatio: 0.75,
-                ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) =>
-                      _ServiceCard(category: _filteredCategories[index]),
-                  childCount: _filteredCategories.length,
-                ),
-              ),
-            ),
+              );
+            },
+          ),
           if (_searchQuery.isEmpty) ...[
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 32, 16, 16),
-                child: Text('Active Bookings',
-                    style: TextStyle(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Active Bookings',
+                      style: TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.white : Colors.black87)),
+                        color: isDark ? Colors.white : Colors.black87,
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const MyBookingsScreen(),
+                        ),
+                      ),
+                      child: Text(
+                        'History',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: theme.colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             _ActiveBookingsSliver(
@@ -673,14 +841,17 @@ class _PromoBanner extends StatelessWidget {
         String title = 'Home Cleaning';
         String discount = '20% OFF';
         String validity = 'Valid until Oct 30';
+        bool isActive = true;
         if (snapshot.hasData && snapshot.data!.exists) {
           final data = snapshot.data!.data() as Map<String, dynamic>?;
           if (data != null) {
+            isActive = (data['isActive'] as bool?) ?? true;
             title = data['title'] ?? title;
             discount = data['discount'] ?? discount;
             validity = data['validity'] ?? validity;
           }
         }
+        if (!isActive) return const SizedBox.shrink();
         return Container(
           width: double.infinity,
           padding: const EdgeInsets.all(20),
@@ -849,14 +1020,25 @@ class _ActiveBookingsSliver extends StatelessWidget {
                   child: _EmptyStateCard(
                       icon: Icons.error_outline_rounded,
                       message: 'Could not load bookings')));
-        final docs = snapshot.data?.docs ?? [];
-        if (docs.isEmpty)
-          return const SliverToBoxAdapter(
-              child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: _EmptyStateCard(
-                      icon: Icons.calendar_today_outlined,
-                      message: 'No bookings yet. Book your first service!')));
+        final allDocs = snapshot.data?.docs ?? [];
+        final docs = allDocs.where((doc) {
+          final status = (doc.data() as Map)['status'] ?? 'pending';
+          return status != 'completed' && status != 'cancelled';
+        }).toList();
+
+        if (docs.isEmpty) {
+          return SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _EmptyStateCard(
+                icon: Icons.calendar_today_outlined,
+                message: allDocs.isEmpty
+                    ? 'No bookings yet. Book your first service!'
+                    : 'No active bookings right now. Tap History to view past jobs.',
+              ),
+            ),
+          );
+        }
         return SliverList(
           delegate: SliverChildBuilderDelegate(
             (context, index) {
@@ -912,718 +1094,5 @@ class _EmptyStateCard extends StatelessWidget {
             textAlign: TextAlign.center)
       ]),
     );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// STATEFUL BOOKING CARD (WITH RAZORPAY & DOUBLE OTP)
-// ═══════════════════════════════════════════════════════════════════════════════
-
-class BookingCard extends StatefulWidget {
-  final Map<String, dynamic> data;
-  final String jobId;
-  final bool isProcessingPayment;
-  final ValueChanged<double> onPayOnline;
-
-  const BookingCard({
-    super.key,
-    required this.data,
-    required this.jobId,
-    required this.isProcessingPayment,
-    required this.onPayOnline,
-  });
-
-  @override
-  State<BookingCard> createState() => _BookingCardState();
-}
-
-class _BookingCardState extends State<BookingCard> {
-  bool _isEnsuringOtp = false;
-
-  // ─── ACTIONS ───────────────────────────────────────────────────────────────
-
-  Future<void> _callAgent(BuildContext context, String? phone) async {
-    if (phone == null || phone.isEmpty) return;
-    final uri = Uri(scheme: 'tel', path: phone);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    } else {
-      if (context.mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Could not launch dialer')));
-    }
-  }
-
-  Future<void> _acceptQuote(BuildContext context) async {
-    try {
-      final existingStartOtp = widget.data['startOtp']?.toString() ?? '';
-      final existingEndOtp = widget.data['endOtp']?.toString() ?? '';
-      final Map<String, dynamic> updates = {
-        'status': 'accepted',
-        'acceptedAt': FieldValue.serverTimestamp(),
-      };
-      if (existingStartOtp.isEmpty) {
-        updates['startOtp'] = generateSixDigitOtp();
-      }
-      if (existingEndOtp.isEmpty) {
-        updates['endOtp'] = generateSixDigitOtp();
-      }
-
-      await FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .doc(widget.jobId)
-          .update(updates);
-      if (context.mounted)
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Quote Accepted! ✅'), backgroundColor: Colors.green));
-    } catch (e) {
-      if (context.mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
-    }
-  }
-
-  /// Backfills missing OTPs on jobs that were created before client-side OTP
-  /// generation or when the `injectJobOTPs` Cloud Function did not run.
-  Future<void> _ensureJobOtpsIfMissing() async {
-    if (_isEnsuringOtp) return;
-    _isEnsuringOtp = true;
-    try {
-      final docRef = FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .doc(widget.jobId);
-      await FirebaseFirestore.instance.runTransaction((transaction) async {
-        final snap = await transaction.get(docRef);
-        if (!snap.exists) return;
-        final data = snap.data() ?? {};
-        final Map<String, dynamic> updates = {};
-        final existingStart = data['startOtp']?.toString() ?? '';
-        final existingEnd = data['endOtp']?.toString() ?? '';
-        if (existingStart.isEmpty) {
-          updates['startOtp'] = generateSixDigitOtp();
-        }
-        if (existingEnd.isEmpty) {
-          updates['endOtp'] = generateSixDigitOtp();
-        }
-        if (updates.isNotEmpty) {
-          transaction.update(docRef, updates);
-        }
-      });
-    } catch (e) {
-      debugPrint('Error ensuring job OTPs: $e');
-    } finally {
-      if (mounted) {
-        setState(() => _isEnsuringOtp = false);
-      } else {
-        _isEnsuringOtp = false;
-      }
-    }
-  }
-
-  Future<void> _rejectQuote(BuildContext context) async {
-    try {
-      await FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .doc(widget.jobId)
-          .update({
-        'status': 'pending_quote',
-        'price': 0.0,
-        'agentId': FieldValue.delete(),
-        'agentName': FieldValue.delete(),
-        'agentRating': FieldValue.delete(),
-      });
-      if (context.mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Quote Rejected.')));
-    } catch (e) {
-      if (context.mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
-    }
-  }
-
-  Future<void> _cancelJob(BuildContext context) async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Cancel Request?'),
-        content:
-            const Text('Are you sure you want to cancel this job request?'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('No')),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Yes, Cancel',
-                  style: TextStyle(color: Colors.red))),
-        ],
-      ),
-    );
-
-    if (confirm == true) {
-      try {
-        await FirebaseFirestore.instance
-            .collection('serviceRequests')
-            .doc(widget.jobId)
-            .update({
-          'status': 'cancelled',
-          'cancelledAt': FieldValue.serverTimestamp(),
-          'cancelledBy': 'customer',
-        });
-        if (context.mounted)
-          ScaffoldMessenger.of(context)
-              .showSnackBar(const SnackBar(content: Text('Request Cancelled')));
-      } catch (e) {
-        if (context.mounted)
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
-    }
-  }
-
-  // ─── BUILD ─────────────────────────────────────────────────────────────────
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    final title = widget.data['title'] ?? 'Service';
-    final status = widget.data['status'] ?? 'pending';
-    final paymentStatus = widget.data['paymentStatus'] ?? 'pending';
-    final price = (widget.data['price'] ?? 0).toDouble();
-    final Timestamp? timestamp = widget.data['createdAt'];
-
-    final String? agentName = widget.data['agentName'];
-    final String? agentPhone = widget.data['agentPhone'];
-    final String? agentId = widget.data['agentId'];
-    final double? agentRating = widget.data['agentRating']?.toDouble();
-    final bool isRated = widget.data['isRated'] ?? false;
-
-    // Read the OTPs from the database (converted safely in case stored non-string)
-    final String? startOtp = widget.data['startOtp']?.toString();
-    final String? endOtp = widget.data['endOtp']?.toString();
-    final bool hasStartOtp = startOtp != null && startOtp.isNotEmpty;
-    final bool hasEndOtp = endOtp != null && endOtp.isNotEmpty;
-
-    if ((status == 'accepted' && !hasStartOtp) ||
-        (status == 'in_progress' && paymentStatus == 'paid' && !hasEndOtp)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _ensureJobOtpsIfMissing();
-      });
-    }
-
-    final String dateStr = timestamp != null
-        ? DateFormat('MMM d, h:mm a').format(timestamp.toDate())
-        : 'Just now';
-    final statusConfig = _getStatusConfig(status, paymentStatus);
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.3 : 0.04),
-              blurRadius: 12,
-              offset: const Offset(0, 3))
-        ],
-      ),
-      child: Column(
-        children: [
-          // ── MAIN ROW ───────────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(12)),
-                  child: Icon(Icons.work_outline_rounded,
-                      color: theme.colorScheme.primary, size: 22),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 15),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 3),
-                      Text(dateStr,
-                          style:
-                              TextStyle(color: Colors.grey[500], fontSize: 12)),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                          color: statusConfig.color.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(20)),
-                      child: Text(statusConfig.label,
-                          style: TextStyle(
-                              color: statusConfig.color,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.3)),
-                    ),
-                    const SizedBox(height: 6),
-                    if (status == 'pending_approval')
-                      Text('₹ ${price.toStringAsFixed(0)}',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: Colors.purple))
-                    else if (price > 0)
-                      Text('₹ ${price.toStringAsFixed(0)}',
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 14))
-                    else
-                      Text('Awaiting quote',
-                          style:
-                              TextStyle(fontSize: 11, color: Colors.grey[400])),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // ── DYNAMIC STATES ─────────────────────────────────────────────
-          if (status == 'pending' || status == 'pending_quote')
-            _buildCancelSection(context),
-          if (status == 'pending_approval') _buildQuoteSection(context, price),
-
-          // Show START OTP when agent is arriving
-          if (status == 'accepted')
-            hasStartOtp
-                ? _buildOtpSection('Start Code', startOtp, Colors.blue)
-                : _buildOtpLoadingSection('Generating Start Code...', Colors.blue),
-
-          // Show RAZORPAY CHECKOUT when payment is requested
-          if (status == 'in_progress' && paymentStatus == 'pending_payment')
-            _buildPaymentSection(price),
-
-          // Show END OTP when payment is verified
-          if (status == 'in_progress' && paymentStatus == 'paid')
-            hasEndOtp
-                ? _buildOtpSection('Completion Code', endOtp, Colors.green)
-                : _buildOtpLoadingSection(
-                    'Generating Completion Code...', Colors.green),
-
-          // ── AGENT INFO SECTION ─────────────────────────────────────────
-          if ((status == 'accepted' ||
-                  status == 'in_progress' ||
-                  status == 'completed') &&
-              agentName != null)
-            _buildAgentSection(context,
-                agentName: agentName,
-                agentPhone: agentPhone,
-                agentId: agentId,
-                agentRating: agentRating,
-                isRated: isRated,
-                status: status),
-        ],
-      ),
-    );
-  }
-
-  // ─── SECTION BUILDERS ──────────────────────────────────────────────────────
-
-  Widget _buildCancelSection(BuildContext context) {
-    return Column(
-      children: [
-        Divider(height: 1, color: Colors.grey.withOpacity(0.15)),
-        TextButton.icon(
-          onPressed: () => _cancelJob(context),
-          icon: const Icon(Icons.close_rounded, size: 16, color: Colors.red),
-          label: const Text('Cancel Request',
-              style: TextStyle(
-                  color: Colors.red,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13)),
-          style: TextButton.styleFrom(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-            minimumSize: const Size(double.infinity, 0),
-            shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(18),
-                    bottomRight: Radius.circular(18))),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuoteSection(BuildContext context, double price) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-          color: Colors.purple.withOpacity(0.05),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.purple.withOpacity(0.15))),
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.local_offer_rounded,
-                  size: 16, color: Colors.purple),
-              const SizedBox(width: 6),
-              Text('Agent quoted: ₹${price.toStringAsFixed(0)}',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
-                      color: Colors.purple)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                  child: OutlinedButton(
-                      onPressed: () => _rejectQuote(context),
-                      style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.red,
-                          side: const BorderSide(color: Colors.red),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10))),
-                      child: const Text('Decline'))),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: ElevatedButton(
-                      onPressed: () => _acceptQuote(context),
-                      style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10))),
-                      child: const Text('Accept'))),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOtpLoadingSection(String message, MaterialColor color) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
-      decoration: BoxDecoration(
-        color: color.shade50,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.shade200, width: 1.5),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: color.shade700,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Text(
-            message,
-            style: TextStyle(
-              color: color.shade800,
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOtpSection(String label, String otp, MaterialColor color) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
-      decoration: BoxDecoration(
-        color: color.shade50,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.shade200, width: 2),
-      ),
-      child: Column(
-        children: [
-          Text('Show this to your agent',
-              style: TextStyle(
-                  color: color.shade700,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text('$label: ',
-                    style: TextStyle(
-                        color: color.shade900,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 16)),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                        color: color.shade300, style: BorderStyle.solid),
-                  ),
-                  child: Text(
-                    otp,
-                    style: TextStyle(
-                      color: color.shade800,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 22, // Slightly reduced font size
-                      letterSpacing: 4, // Slightly reduced letter spacing
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPaymentSection(double price) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      width: double.infinity,
-      child: Column(
-        children: [
-          // Razorpay Button
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: widget.isProcessingPayment
-                  ? null
-                  : () => widget.onPayOnline(price),
-              icon: widget.isProcessingPayment
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                          color: Colors.white, strokeWidth: 2))
-                  : const Icon(Icons.security_rounded, size: 18),
-              label: Text('Pay ₹${price.toStringAsFixed(0)} Online',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 16)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.teal,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-
-          // Pay in Cash Button
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () async {
-                // Update Firestore to register a Cash Payment
-                await FirebaseFirestore.instance
-                    .collection('serviceRequests')
-                    .doc(widget.jobId)
-                    .update({
-                  'paymentStatus':
-                      'paid', // Tricks the UI into revealing the OTP
-                  'paymentMethod':
-                      'cash', // Tells the backend NOT to expect a Razorpay ID
-                });
-              },
-              icon: const Icon(Icons.payments_rounded, size: 18),
-              label: const Text('Pay with Cash',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.teal.shade700,
-                side: BorderSide(color: Colors.teal.shade700, width: 1.5),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAgentSection(
-    BuildContext context, {
-    required String agentName,
-    required String? agentPhone,
-    required String? agentId,
-    required double? agentRating,
-    required bool isRated,
-    required String status,
-  }) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-      decoration: BoxDecoration(
-          border:
-              Border(top: BorderSide(color: Colors.grey.withOpacity(0.12)))),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 16,
-            backgroundColor: Colors.grey[200],
-            child: Text(agentName[0].toUpperCase(),
-                style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black54)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(agentName,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 13),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-                Row(
-                  children: [
-                    const Icon(Icons.star_rounded,
-                        size: 12, color: Colors.amber),
-                    const SizedBox(width: 2),
-                    Text(
-                        agentRating != null
-                            ? agentRating.toStringAsFixed(1)
-                            : 'New',
-                        style:
-                            TextStyle(fontSize: 11, color: Colors.grey[600])),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          if (status == 'accepted' || status == 'in_progress') ...[
-            _AgentActionButton(
-                icon: Icons.phone_rounded,
-                color: Colors.green,
-                onTap: () => _callAgent(context, agentPhone)),
-            const SizedBox(width: 8),
-            _AgentActionButton(
-                icon: Icons.chat_bubble_rounded,
-                color: Colors.blue,
-                onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => ChatScreen(
-                            jobId: widget.jobId, otherUserName: agentName)))),
-          ],
-          if (status == 'completed' && !isRated)
-            TextButton.icon(
-              onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => RateAgentScreen(
-                          jobId: widget.jobId,
-                          agentId: agentId ?? '',
-                          agentName: agentName))),
-              icon: const Icon(Icons.star_outline_rounded,
-                  size: 16, color: Colors.amber),
-              label: const Text('Rate'),
-              style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  visualDensity: VisualDensity.compact),
-            ),
-          if (status == 'completed' && isRated)
-            Text('Rated ⭐',
-                style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey[400],
-                    fontStyle: FontStyle.italic)),
-        ],
-      ),
-    );
-  }
-}
-
-class _AgentActionButton extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-  const _AgentActionButton(
-      {required this.icon, required this.color, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-            color: color.withOpacity(0.1),
-            borderRadius: BorderRadius.circular(10)),
-        child: Icon(icon, color: color, size: 18),
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// STATUS CONFIG HELPER
-// ═══════════════════════════════════════════════════════════════════════════════
-
-class _StatusConfig {
-  final Color color;
-  final String label;
-  const _StatusConfig({required this.color, required this.label});
-}
-
-_StatusConfig _getStatusConfig(String status, String paymentStatus) {
-  switch (status) {
-    case 'accepted':
-      return const _StatusConfig(color: Colors.blue, label: 'AGENT ARRIVING');
-    case 'in_progress':
-      if (paymentStatus == 'pending_payment') {
-        return const _StatusConfig(
-            color: Colors.teal, label: 'PAYMENT REQUIRED');
-      } else if (paymentStatus == 'paid') {
-        return const _StatusConfig(
-            color: Colors.green, label: 'PAYMENT VERIFIED');
-      }
-      return const _StatusConfig(
-          color: Colors.orange, label: 'WORK IN PROGRESS');
-    case 'completed':
-      return const _StatusConfig(color: Colors.green, label: 'COMPLETED');
-    case 'pending_approval':
-      return const _StatusConfig(color: Colors.purple, label: 'QUOTE RECEIVED');
-    case 'cancelled':
-      return const _StatusConfig(color: Colors.red, label: 'CANCELLED');
-    default:
-      return const _StatusConfig(color: Colors.grey, label: 'PENDING');
   }
 }

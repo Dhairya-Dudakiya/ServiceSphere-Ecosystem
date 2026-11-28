@@ -13,6 +13,7 @@ import '../../agents/screens/all_agents_screen.dart';
 import '../../job/screens/active_jobs_screen.dart';
 import 'revenue_details_screen.dart';
 import 'payouts_screen.dart';
+import 'promotions_screen.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -47,11 +48,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F7FC);
 
-    return Scaffold(
-      key: _key,
-      backgroundColor: bgColor,
-      drawer: _buildPremiumDrawer(isDark),
-      body: _getScreen(_selectedIndex),
+    return PopScope(
+      canPop: _selectedIndex == 0,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _selectedIndex != 0) {
+          setState(() => _selectedIndex = 0);
+        }
+      },
+      child: Scaffold(
+        key: _key,
+        backgroundColor: bgColor,
+        drawer: _buildPremiumDrawer(isDark),
+        body: _getScreen(_selectedIndex),
+      ),
     );
   }
 
@@ -136,6 +145,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   isDark,
                   textColor,
                 ),
+                _buildDrawerItem(
+                  5,
+                  "Promotions",
+                  Icons.local_offer_rounded,
+                  isDark,
+                  textColor,
+                ),
               ],
             ),
           ),
@@ -208,18 +224,22 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
+  void _goToDashboard() => setState(() => _selectedIndex = 0);
+
   Widget _getScreen(int index) {
     switch (index) {
       case 0:
         return const _DashboardHome();
       case 1:
-        return const AgentVerificationScreen();
+        return AgentVerificationScreen(onBack: _goToDashboard);
       case 2:
-        return const AllJobsScreen();
+        return AllJobsScreen(onBack: _goToDashboard);
       case 3:
-        return const CategoriesScreen();
+        return CategoriesScreen(onBack: _goToDashboard);
       case 4:
-        return const PayoutsScreen();
+        return PayoutsScreen(onBack: _goToDashboard);
+      case 5:
+        return PromotionsScreen(onBack: _goToDashboard);
       default:
         return const Center(child: Text("Page Not Found"));
     }

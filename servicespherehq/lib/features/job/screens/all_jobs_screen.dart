@@ -3,7 +3,17 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 
 class AllJobsScreen extends StatelessWidget {
-  const AllJobsScreen({super.key});
+  final VoidCallback? onBack;
+
+  const AllJobsScreen({super.key, this.onBack});
+
+  void _handleBack(BuildContext context) {
+    if (onBack != null) {
+      onBack!();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -24,13 +34,21 @@ class AllJobsScreen extends StatelessWidget {
 
           return CustomScrollView(
             slivers: [
-              const SliverAppBar(
+              SliverAppBar(
                 expandedHeight: 120.0,
                 floating: true,
                 pinned: true,
-                backgroundColor: Color(0xFF0F172A),
-                iconTheme: IconThemeData(color: Colors.white),
-                flexibleSpace: FlexibleSpaceBar(
+                backgroundColor: const Color(0xFF0F172A),
+                iconTheme: const IconThemeData(color: Colors.white),
+                leading: IconButton(
+                  icon: const Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                  onPressed: () => _handleBack(context),
+                ),
+                flexibleSpace: const FlexibleSpaceBar(
                   titlePadding: EdgeInsets.only(left: 60, bottom: 16),
                   title: Text(
                     "Platform Ledger",

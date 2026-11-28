@@ -3,7 +3,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 
 class AgentVerificationScreen extends StatelessWidget {
-  const AgentVerificationScreen({super.key});
+  final VoidCallback? onBack;
+
+  const AgentVerificationScreen({super.key, this.onBack});
 
   Future<void> _approveAgent(BuildContext context, String uid) async {
     try {
@@ -81,7 +83,13 @@ class AgentVerificationScreen extends StatelessWidget {
             color: textColor,
             size: 20,
           ),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () {
+            if (onBack != null) {
+              onBack!();
+            } else if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            }
+          },
         ),
       ),
       body: StreamBuilder<QuerySnapshot>(

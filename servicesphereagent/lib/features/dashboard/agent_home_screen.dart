@@ -4,8 +4,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
-import 'package:firebase_messaging/firebase_messaging.dart'; // NEW IMPORT
 
+import 'package:servicesphereagent/core/services/agent_notification_service.dart';
 import 'package:servicesphereagent/features/jobs/screens/job_details_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/my_active_jobs_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/my_completed_jobs_screen.dart';
@@ -28,8 +28,14 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
   // Agent rating — loaded once, not streamed
   double _agentRating = 0.0;
 
-  // Location subscription
+  // Location & live alert subscriptions
   StreamSubscription<Position>? _locationSubscription;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _openJobsAlertSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _assignedJobsAlertSub;
+  bool _hasLoadedOpenJobs = false;
+  bool _hasLoadedAssignedJobs = false;
+  final Map<String, String> _assignedJobStatuses = {};
+  final Map<String, String> _assignedPaymentStatuses = {};
 
   // ─── LIFECYCLE ─────────────────────────────────────────────────────────────
 
@@ -38,44 +44,99 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
     super.initState();
     _loadAgentRating();
     _startLocationUpdates();
-    _setupPushNotifications(); // NEW: Grabs FCM token on startup
+    AgentNotificationService().initNotifications();
+    _listenForJobAlerts();
   }
 
   @override
   void dispose() {
     _locationSubscription?.cancel();
+    _openJobsAlertSub?.cancel();
+    _assignedJobsAlertSub?.cancel();
     super.dispose();
   }
 
-  // ─── PUSH NOTIFICATIONS SETUP ──────────────────────────────────────────────
+  // ─── LIVE SPARK-PLAN JOB ALERTS ────────────────────────────────────────────
 
-  Future<void> _setupPushNotifications() async {
-    if (_user == null) return;
-    try {
-      FirebaseMessaging messaging = FirebaseMessaging.instance;
+  void _listenForJobAlerts() {
+    final user = _user;
+    if (user == null) return;
 
-      // Request permission for iOS and Android 13+
-      await messaging.requestPermission(alert: true, badge: true, sound: true);
+    _openJobsAlertSub = FirebaseFirestore.instance
+        .collection('serviceRequests')
+        .where('status', whereIn: ['pending', 'pending_quote'])
+        .snapshots()
+        .listen((snapshot) {
+          if (!_hasLoadedOpenJobs) {
+            _hasLoadedOpenJobs = true;
+            return;
+          }
+          for (final change in snapshot.docChanges) {
+            if (change.type != DocumentChangeType.added) continue;
+            final data = change.doc.data() ?? <String, dynamic>{};
+            final preferredId = data['preferredAgentId']?.toString() ?? '';
+            if (preferredId.isNotEmpty && preferredId != user.uid) {
+              continue;
+            }
+            final title = (data['title'] ?? 'New Service Request').toString();
+            final bool isDirect = preferredId == user.uid;
+            AgentNotificationService().showSystemAlert(
+              title: isDirect ? 'Direct Request For You!' : 'New Job Available',
+              body: "$title • Tap to view & quote",
+              jobId: change.doc.id,
+            );
+          }
+        });
 
-      // Fetch token
-      String? token = await messaging.getToken();
-      if (token != null) {
-        await FirebaseFirestore.instance
-            .collection('agents')
-            .doc(_user!.uid)
-            .set({'fcmToken': token}, SetOptions(merge: true));
-      }
+    _assignedJobsAlertSub = FirebaseFirestore.instance
+        .collection('serviceRequests')
+        .where('agentId', isEqualTo: user.uid)
+        .snapshots()
+        .listen((snapshot) {
+          if (!_hasLoadedAssignedJobs) {
+            for (final doc in snapshot.docs) {
+              final data = doc.data();
+              _assignedJobStatuses[doc.id] = (data['status'] ?? '').toString();
+              _assignedPaymentStatuses[doc.id] =
+                  (data['paymentStatus'] ?? '').toString();
+            }
+            _hasLoadedAssignedJobs = true;
+            return;
+          }
 
-      // Listen for token refreshes
-      messaging.onTokenRefresh.listen((newToken) async {
-        await FirebaseFirestore.instance
-            .collection('agents')
-            .doc(_user!.uid)
-            .set({'fcmToken': newToken}, SetOptions(merge: true));
-      });
-    } catch (e) {
-      debugPrint('Error setting up FCM: $e');
-    }
+          for (final change in snapshot.docChanges) {
+            final data = change.doc.data() ?? <String, dynamic>{};
+            final jobId = change.doc.id;
+            final newStatus = (data['status'] ?? '').toString();
+            final newPaymentStatus = (data['paymentStatus'] ?? '').toString();
+            final title = (data['title'] ?? 'Job').toString();
+
+            final prevStatus = _assignedJobStatuses[jobId];
+            final prevPaymentStatus = _assignedPaymentStatuses[jobId];
+
+            if ((change.type == DocumentChangeType.added ||
+                    (prevStatus != null && prevStatus != newStatus)) &&
+                newStatus == 'accepted') {
+              AgentNotificationService().showSystemAlert(
+                title: 'Quote Accepted!',
+                body:
+                    "${data['customerName'] ?? 'Customer'} confirmed '$title'.",
+                jobId: jobId,
+              );
+            } else if (prevPaymentStatus != null &&
+                prevPaymentStatus != 'paid' &&
+                newPaymentStatus == 'paid') {
+              AgentNotificationService().showSystemAlert(
+                title: 'Customer Paid!',
+                body: "Payment verified for '$title'. Ask for Completion OTP.",
+                jobId: jobId,
+              );
+            }
+
+            _assignedJobStatuses[jobId] = newStatus;
+            _assignedPaymentStatuses[jobId] = newPaymentStatus;
+          }
+        });
   }
 
   // ─── LOAD AGENT RATING ─────────────────────────────────────────────────────

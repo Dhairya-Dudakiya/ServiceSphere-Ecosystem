@@ -24,6 +24,9 @@ dependencies:
   cloud_functions: ^6.0.5
   pinput: ^3.0.1
   firebase_messaging: ^16.3.0
+  image_picker: ^1.2.4
+  firebase_storage: ^13.6.1
+  flutter_local_notifications: ^19.5.0
 
 dev_dependencies:
   flutter_test:

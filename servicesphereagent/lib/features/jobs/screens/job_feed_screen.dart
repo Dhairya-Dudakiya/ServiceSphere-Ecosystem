@@ -14,14 +14,32 @@ class JobsFeedScreen extends StatefulWidget {
 
 class _JobsFeedScreenState extends State<JobsFeedScreen> {
   String _selectedFilter = 'All';
-  final List<String> _filters = [
-    'All',
-    'Plumber',
-    'Electrician',
-    'Cleaner',
+  static const List<String> _fallbackCategories = [
+    'Plumbing',
+    'Electrical',
+    'Cleaning',
     'AC Repair',
-    'High Pay',
+    'Carpentry',
+    'Painting',
+    'Appliance',
   ];
+
+  bool _matchesCategoryFilter(String jobCategory, String filter) {
+    final jobLower = jobCategory.toLowerCase().trim();
+    final filterLower = filter.toLowerCase().trim();
+    if (jobLower == filterLower ||
+        jobLower.contains(filterLower) ||
+        filterLower.contains(jobLower)) {
+      return true;
+    }
+    const stemPairs = ['plumb', 'electr', 'clean', 'paint', 'carpent', 'garden'];
+    for (final stem in stemPairs) {
+      if (jobLower.contains(stem) && filterLower.contains(stem)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,26 +75,42 @@ class _JobsFeedScreenState extends State<JobsFeedScreen> {
                   border: Border(
                     bottom: BorderSide(
                       color: isDark
-                          ? Colors.white.withOpacity(0.08)
+                          ? Colors.white.withValues(alpha: 0.08)
                           : const Color(0xFFEEEEEE),
                     ),
                   ),
                 ),
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _filters.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final filter = _filters[index];
-                    final isSelected = _selectedFilter == filter;
-                    return _FilterChip(
-                      label: filter,
-                      isSelected: isSelected,
-                      onTap: () => setState(() => _selectedFilter = filter),
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .collection('categories')
+                      .snapshots(),
+                  builder: (context, catSnapshot) {
+                    final dynamicCats = (catSnapshot.data?.docs ?? [])
+                        .map((d) => ((d.data() as Map)['name'] ?? '').toString().trim())
+                        .where((name) => name.isNotEmpty)
+                        .toList();
+                    final categoryNames = dynamicCats.isNotEmpty
+                        ? dynamicCats
+                        : _fallbackCategories;
+                    final filters = ['All', ...categoryNames, 'High Pay'];
+
+                    return ListView.separated(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      scrollDirection: Axis.horizontal,
+                      itemCount: filters.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final filter = filters[index];
+                        final isSelected = _selectedFilter == filter;
+                        return _FilterChip(
+                          label: filter,
+                          isSelected: isSelected,
+                          onTap: () => setState(() => _selectedFilter = filter),
+                        );
+                      },
                     );
                   },
                 ),
@@ -85,7 +119,10 @@ class _JobsFeedScreenState extends State<JobsFeedScreen> {
           ),
 
           // ── JOB LIST ─────────────────────────────────────────────────
-          _JobFeedSliver(selectedFilter: _selectedFilter),
+          _JobFeedSliver(
+            selectedFilter: _selectedFilter,
+            matchesCategory: _matchesCategoryFilter,
+          ),
         ],
       ),
     );
@@ -164,8 +201,12 @@ class _FilterChip extends StatelessWidget {
 
 class _JobFeedSliver extends StatelessWidget {
   final String selectedFilter;
+  final bool Function(String jobCategory, String filter) matchesCategory;
 
-  const _JobFeedSliver({required this.selectedFilter});
+  const _JobFeedSliver({
+    required this.selectedFilter,
+    required this.matchesCategory,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -238,9 +279,7 @@ class _JobFeedSliver extends StatelessWidget {
               } else {
                 docs = docs.where((doc) {
                   final cat = ((doc.data() as Map)['category'] ?? '') as String;
-                  return cat.toLowerCase().contains(
-                    selectedFilter.toLowerCase(),
-                  );
+                  return matchesCategory(cat, selectedFilter);
                 }).toList();
               }
             }

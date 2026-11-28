@@ -1,0 +1,125 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin';
+    }
+
+    // Default rule: Deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- USER (Customer) PROFILES ---
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+
+      match /addresses/{addressId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+      }
+    }
+
+    // --- AGENT PROFILES ---
+    match /agents/{agentId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.auth.uid == agentId;
+      // Agent (own profile), Admin (KYC/wallet/payouts), or Customer updating only rating fields
+      allow update: if isSignedIn() && (
+        request.auth.uid == agentId ||
+        isAdmin() ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'ratingCount'])
+      );
+    }
+
+    // --- SERVICE CATEGORIES ---
+    match /categories/{categoryId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // --- PROMOTIONS ---
+    match /promotions/{promoId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // --- SERVICE (Job) REQUESTS ---
+    match /serviceRequests/{jobId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.auth.uid == request.resource.data.get('customerId', '');
+
+      allow update: if isSignedIn() && (
+        // Case A: Agent accepting an open job
+        (request.resource.data.get('agentId', '') == request.auth.uid &&
+          resource.data.get('status', '') in ['pending', 'pending_quote']) ||
+        // Case A2: Agent submitting first quote and incrementing quoteCount on an open job
+        (resource.data.get('status', '') in ['pending', 'pending_quote'] &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quoteCount'])) ||
+        // Case B: Assigned Agent updating
+        (resource.data.get('agentId', '') == request.auth.uid) ||
+        // Case C: Customer updating
+        (resource.data.get('customerId', '') == request.auth.uid) ||
+        // Case D: Admin override
+        isAdmin()
+      );
+
+      allow delete: if isSignedIn() && (
+        resource.data.get('customerId', '') == request.auth.uid &&
+        resource.data.get('status', '') in ['pending', 'pending_quote']
+      );
+
+      // --- MULTI-QUOTE BIDDING SUBCOLLECTION ---
+      match /quotes/{quoteId} {
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn() && (
+          request.auth.uid == quoteId ||
+          get(/databases/$(database)/documents/serviceRequests/$(jobId)).data.get('customerId', '') == request.auth.uid ||
+          isAdmin()
+        );
+      }
+
+      // --- CHAT MESSAGES RULE ---
+      match /messages/{messageId} {
+        allow read, create: if isSignedIn();
+      }
+    }
+
+    // --- WALLET TRANSACTIONS ---
+    match /walletTransactions/{transactionId} {
+      allow read: if isSignedIn() && (
+        resource.data.get('userId', '') == request.auth.uid ||
+        resource.data.get('agentId', '') == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() && (
+        request.resource.data.get('agentId', '') == request.auth.uid ||
+        request.resource.data.get('userId', '') == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // --- WITHDRAWAL REQUESTS ---
+    match /withdrawals/{withdrawalId} {
+      allow read: if isSignedIn() && (
+        resource.data.get('agentId', '') == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() && request.resource.data.get('agentId', '') == request.auth.uid;
+      allow update: if isAdmin();
+    }
+  }
+}

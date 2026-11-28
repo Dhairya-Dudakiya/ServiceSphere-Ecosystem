@@ -9,6 +9,8 @@ import 'package:servicesphere/features/profile/screens/manage_addresses_screen.d
 import 'package:servicesphere/features/profile/screens/payment_methods_screen.dart';
 import 'package:servicesphere/features/profile/screens/help_support_screen.dart';
 import 'package:servicesphere/features/notification/notification_screen.dart';
+import 'package:servicesphere/features/jobs/screens/my_bookings_screen.dart';
+import 'package:servicesphere/features/home/screens/agent_list_screen.dart';
 import 'package:servicesphere/features/auth/screens/login_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -262,6 +264,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const SizedBox(height: 24),
                       _buildSectionTitle("App Settings", isDark),
                       _buildMenuGroup([
+                        ProfileMenuItem(
+                            title: 'My Bookings',
+                            icon: Icons.receipt_long_rounded,
+                            onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (context) =>
+                                        const MyBookingsScreen()))),
+                        _buildDivider(isDark),
+                        ProfileMenuItem(
+                            title: 'Browse Verified Experts',
+                            icon: Icons.verified_user_outlined,
+                            onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (context) =>
+                                        const AgentListScreen()))),
+                        _buildDivider(isDark),
                         ProfileMenuItem(
                             title: 'Notifications',
                             icon: Icons.notifications_none_rounded,

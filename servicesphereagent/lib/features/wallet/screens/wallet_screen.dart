@@ -291,160 +291,108 @@ class _WalletScreenState extends State<WalletScreen> {
 
   // ─── WITHDRAW DIALOG ────────────────────────────────────────────────────────
 
-  void _showWithdrawDialog(double currentBalance) {
-    final controller = TextEditingController();
-    final formKey = GlobalKey<FormState>();
+  Future<void> _showWithdrawDialog(
+    double currentBalance,
+    Map<String, dynamic> agentData,
+  ) async {
+    final bankDetails = agentData['bankDetails'] is Map<String, dynamic>
+        ? Map<String, dynamic>.from(agentData['bankDetails'] as Map)
+        : null;
+    final savedUpi =
+        (agentData['upiId'] ?? bankDetails?['upiId'] ?? '').toString().trim();
 
-    showModalBottomSheet(
+    final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 24,
-          right: 24,
-          top: 24,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-        ),
-        child: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Withdraw Earnings',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Available: ₹${currentBalance.toStringAsFixed(0)}',
-                style: TextStyle(color: Colors.grey[500], fontSize: 13),
-              ),
-              const SizedBox(height: 20),
-              TextFormField(
-                controller: controller,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Amount to withdraw',
-                  prefixText: '₹ ',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                validator: (v) {
-                  if (v == null || v.isEmpty) return 'Enter an amount';
-                  final amount = double.tryParse(v);
-                  if (amount == null) return 'Invalid amount';
-                  if (amount < 100) return 'Minimum withdrawal is ₹100';
-                  if (amount > currentBalance) {
-                    return 'Insufficient balance';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.orange.withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.orange.withOpacity(0.2)),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.info_outline, color: Colors.orange, size: 16),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Withdrawals are processed within 24 hours to your registered bank account.',
-                        style: TextStyle(color: Colors.orange, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () async {
-                    if (formKey.currentState!.validate()) {
-                      final amount = double.parse(controller.text);
-                      Navigator.pop(ctx);
-                      await _processWithdrawal(amount);
-                    }
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: const Text(
-                    'Request Withdrawal',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+      builder: (_) => _WithdrawBottomSheet(
+        currentBalance: currentBalance,
+        initialUpiId: savedUpi,
+        bankDetails: bankDetails,
       ),
     );
+
+    if (result != null && mounted) {
+      await _processWithdrawal(
+        result['amount'] as double,
+        upiId: (result['upiId'] as String?) ?? '',
+        bankDetails: bankDetails,
+      );
+    }
   }
 
-  // ─── PROCESS WITHDRAWAL (UPDATED WITH SHARED ID) ────────────────────────────
+  // ─── PROCESS WITHDRAWAL (ATOMIC ESCROW + SHARED ID) ─────────────────────────
 
-  Future<void> _processWithdrawal(double amount) async {
-    if (_user == null) return;
+  Future<void> _processWithdrawal(
+    double amount, {
+    required String upiId,
+    Map<String, dynamic>? bankDetails,
+  }) async {
+    final user = _user;
+    if (user == null) return;
 
     try {
-      final batch = FirebaseFirestore.instance.batch();
-
-      // Deduct from wallet (Escrow Freeze)
       final agentRef = FirebaseFirestore.instance
           .collection('agents')
-          .doc(_user!.uid);
-      batch.update(agentRef, {'walletBalance': FieldValue.increment(-amount)});
-
-      // 👇 NEW: Generate ONE shared ID for both collections
+          .doc(user.uid);
       final sharedId = FirebaseFirestore.instance
           .collection('withdrawals')
           .doc()
           .id;
-
-      // Log withdrawal request (Agent UI) using sharedId
       final txRef = FirebaseFirestore.instance
           .collection('walletTransactions')
           .doc(sharedId);
-      batch.set(txRef, {
-        'agentId': _user!.uid,
-        'amount': amount,
-        'type': 'debit',
-        'description': 'Withdrawal Request',
-        'timestamp': FieldValue.serverTimestamp(),
-        'status': 'pending',
-      });
-
-      // Create withdrawal request (Admin UI) using sharedId
       final withdrawRef = FirebaseFirestore.instance
           .collection('withdrawals')
           .doc(sharedId);
-      batch.set(withdrawRef, {
-        'agentId': _user!.uid,
-        'agentName': _user!.displayName ?? 'Agent',
-        'amount': amount,
-        'status': 'pending',
-        'requestedAt': FieldValue.serverTimestamp(),
-      });
 
-      await batch.commit();
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final agentSnap = await transaction.get(agentRef);
+        if (!agentSnap.exists) {
+          throw Exception('Agent profile not found.');
+        }
+
+        final agentData = agentSnap.data() ?? {};
+        final double currentBalance =
+            (agentData['walletBalance'] ?? 0).toDouble();
+        if (currentBalance < amount) {
+          throw Exception('Insufficient wallet balance.');
+        }
+
+        // Deduct from wallet (Escrow Freeze) and save UPI ID if provided
+        final Map<String, dynamic> agentUpdates = {
+          'walletBalance': currentBalance - amount,
+        };
+        if (upiId.isNotEmpty) {
+          agentUpdates['upiId'] = upiId;
+        }
+        transaction.update(agentRef, agentUpdates);
+
+        // Log withdrawal request (Agent UI) using sharedId
+        transaction.set(txRef, {
+          'agentId': user.uid,
+          'amount': amount,
+          'type': 'debit',
+          'description': 'Withdrawal Request',
+          if (upiId.isNotEmpty) 'upiId': upiId,
+          'timestamp': FieldValue.serverTimestamp(),
+          'status': 'pending',
+        });
+
+        // Create withdrawal request (Admin UI) using sharedId
+        transaction.set(withdrawRef, {
+          'agentId': user.uid,
+          'agentName':
+              agentData['name'] ?? user.displayName ?? 'Agent',
+          'amount': amount,
+          if (upiId.isNotEmpty) 'upiId': upiId,
+          if (bankDetails != null) 'bankDetails': bankDetails,
+          'status': 'pending',
+          'requestedAt': FieldValue.serverTimestamp(),
+        });
+      });
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -569,7 +517,7 @@ class _WalletScreenState extends State<WalletScreen> {
                             icon: Icons.arrow_upward_rounded,
                             label: 'Withdraw',
                             onTap: balance >= 100
-                                ? () => _showWithdrawDialog(balance)
+                                ? () => _showWithdrawDialog(balance, data)
                                 : null,
                             disabled: balance < 100,
                           ),
@@ -867,15 +815,36 @@ class _TransactionTile extends StatelessWidget {
     final bool isCredit = data['type'] == 'credit';
     final double amount = (data['amount'] ?? 0).toDouble();
     final String desc = data['description'] ?? 'Transaction';
-    final String status = data['status'] ?? 'success';
+    final String status = (data['status'] ?? 'success').toString();
+    final String upiId = (data['upiId'] ?? '').toString().trim();
     final Timestamp? ts = data['timestamp'];
     final String date = ts != null
         ? DateFormat('MMM d, h:mm a').format(ts.toDate())
         : 'Just now';
 
-    // Status color for pending withdrawals
+    final bool isWithdrawal = desc.toLowerCase().contains('withdrawal');
     Color statusColor = isCredit ? Colors.green : Colors.red;
-    if (status == 'pending') statusColor = Colors.orange;
+    IconData tileIcon =
+        isCredit ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded;
+    String? badgeLabel;
+    Color? badgeColor;
+
+    if (status == 'pending') {
+      statusColor = Colors.orange;
+      tileIcon = Icons.schedule_rounded;
+      badgeLabel = 'PENDING';
+      badgeColor = Colors.orange;
+    } else if (status == 'completed' && isWithdrawal) {
+      statusColor = Colors.green;
+      tileIcon = Icons.check_circle_outline_rounded;
+      badgeLabel = 'PAID';
+      badgeColor = Colors.green;
+    } else if (status == 'rejected') {
+      statusColor = Colors.grey;
+      tileIcon = Icons.replay_rounded;
+      badgeLabel = 'REJECTED • REFUNDED';
+      badgeColor = Colors.redAccent;
+    }
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -884,7 +853,7 @@ class _TransactionTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.3 : 0.03),
+            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.03),
             blurRadius: 6,
             offset: const Offset(0, 2),
           ),
@@ -896,62 +865,61 @@ class _TransactionTile extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: statusColor.withOpacity(0.1),
+              color: statusColor.withValues(alpha: 0.1),
               shape: BoxShape.circle,
             ),
             child: Icon(
-              status == 'pending'
-                  ? Icons.schedule_rounded
-                  : isCredit
-                  ? Icons.arrow_downward_rounded
-                  : Icons.arrow_upward_rounded,
+              tileIcon,
               color: statusColor,
               size: 18,
             ),
           ),
           const SizedBox(width: 14),
 
-          // Description + date
+          // Description + date + status badge
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  desc,
+                  upiId.isNotEmpty ? '$desc ($upiId)' : desc,
                   style: const TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 14,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 2),
-                Row(
+                const SizedBox(height: 3),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
                       date,
                       style: TextStyle(color: Colors.grey[500], fontSize: 11),
                     ),
-                    if (status == 'pending') ...[
-                      const SizedBox(width: 6),
+                    if (badgeLabel != null && badgeColor != null)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.orange.withOpacity(0.1),
+                          color: badgeColor.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Text(
-                          'PENDING',
+                        child: Text(
+                          badgeLabel,
                           style: TextStyle(
-                            color: Colors.orange,
+                            color: badgeColor,
                             fontSize: 9,
                             fontWeight: FontWeight.bold,
                             letterSpacing: 0.3,
                           ),
                         ),
                       ),
-                    ],
                   ],
                 ),
               ],
@@ -960,14 +928,200 @@ class _TransactionTile extends StatelessWidget {
 
           // Amount
           Text(
-            '${isCredit ? '+' : '-'} ₹${amount.toStringAsFixed(0)}',
+            status == 'rejected'
+                ? '₹${amount.abs().toStringAsFixed(0)}'
+                : '${isCredit ? '+' : '-'} ₹${amount.abs().toStringAsFixed(0)}',
             style: TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 15,
               color: statusColor,
+              decoration: status == 'rejected'
+                  ? TextDecoration.lineThrough
+                  : TextDecoration.none,
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// WITHDRAW BOTTOM SHEET (OWNS & DISPOSES ITS OWN CONTROLLERS SAFELY)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+class _WithdrawBottomSheet extends StatefulWidget {
+  final double currentBalance;
+  final String initialUpiId;
+  final Map<String, dynamic>? bankDetails;
+
+  const _WithdrawBottomSheet({
+    required this.currentBalance,
+    required this.initialUpiId,
+    required this.bankDetails,
+  });
+
+  @override
+  State<_WithdrawBottomSheet> createState() => _WithdrawBottomSheetState();
+}
+
+class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _amountController;
+  late final TextEditingController _upiController;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountController = TextEditingController();
+    _upiController = TextEditingController(text: widget.initialUpiId);
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _upiController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasBankAccount =
+        widget.bankDetails?['accountNumber']?.toString().trim().isNotEmpty ??
+        false;
+
+    return Padding(
+      padding: EdgeInsets.only(
+        left: 24,
+        right: 24,
+        top: 24,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Withdraw Earnings',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Available: ₹${widget.currentBalance.toStringAsFixed(0)}',
+              style: TextStyle(color: Colors.grey[500], fontSize: 13),
+            ),
+            const SizedBox(height: 20),
+            TextFormField(
+              controller: _amountController,
+              keyboardType: TextInputType.number,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Amount to withdraw',
+                prefixText: '₹ ',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              validator: (v) {
+                if (v == null || v.isEmpty) return 'Enter an amount';
+                final amount = double.tryParse(v);
+                if (amount == null) return 'Invalid amount';
+                if (amount < 100) return 'Minimum withdrawal is ₹100';
+                if (amount > widget.currentBalance) {
+                  return 'Insufficient balance';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _upiController,
+              keyboardType: TextInputType.emailAddress,
+              decoration: InputDecoration(
+                labelText: hasBankAccount
+                    ? 'UPI ID (optional if using saved bank)'
+                    : 'UPI ID (e.g. name@okaxis)',
+                prefixIcon: const Icon(Icons.alternate_email_rounded),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              validator: (v) {
+                final upi = v?.trim() ?? '';
+                if (upi.isEmpty && !hasBankAccount) {
+                  return 'Enter your UPI ID or add Bank Details in profile';
+                }
+                if (upi.isNotEmpty && !upi.contains('@')) {
+                  return 'Enter a valid UPI ID (e.g. name@upi)';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: Colors.orange.withValues(alpha: 0.2),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.info_outline,
+                    color: Colors.orange,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      hasBankAccount
+                          ? 'Payouts are processed within 24 hours via UPI or ${widget.bankDetails?['bankName'] ?? 'your saved bank'}.'
+                          : 'Withdrawals are processed within 24 hours to your UPI ID.',
+                      style: const TextStyle(
+                        color: Colors.orange,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () {
+                  if (_formKey.currentState!.validate()) {
+                    final amount = double.parse(_amountController.text.trim());
+                    final upiId = _upiController.text.trim();
+                    FocusScope.of(context).unfocus();
+                    Navigator.pop(context, <String, dynamic>{
+                      'amount': amount,
+                      'upiId': upiId,
+                    });
+                  }
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: const Text(
+                  'Request Withdrawal',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

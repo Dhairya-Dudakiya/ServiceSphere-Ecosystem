@@ -13,8 +13,23 @@ import 'package:servicesphere/features/booking/location_picker_screen.dart';
 
 class BookServiceScreen extends StatefulWidget {
   final String categoryName;
+  final String? initialTitle;
+  final String? initialDescription;
+  final String? initialAddress;
+  final String? initialPhone;
+  final String? preferredAgentId;
+  final String? preferredAgentName;
 
-  const BookServiceScreen({super.key, required this.categoryName});
+  const BookServiceScreen({
+    super.key,
+    required this.categoryName,
+    this.initialTitle,
+    this.initialDescription,
+    this.initialAddress,
+    this.initialPhone,
+    this.preferredAgentId,
+    this.preferredAgentName,
+  });
 
   @override
   State<BookServiceScreen> createState() => _BookServiceScreenState();
@@ -42,6 +57,23 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
   bool _isLoading = false;
 
   // ─── LIFECYCLE ─────────────────────────────────────────────────────────────
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialTitle != null) {
+      _titleController.text = widget.initialTitle!;
+    }
+    if (widget.initialDescription != null) {
+      _descController.text = widget.initialDescription!;
+    }
+    if (widget.initialAddress != null) {
+      _addressController.text = widget.initialAddress!;
+    }
+    if (widget.initialPhone != null) {
+      _phoneController.text = widget.initialPhone!;
+    }
+  }
 
   @override
   void dispose() {
@@ -355,6 +387,10 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
         'startOtp': generateSixDigitOtp(),
         'endOtp': generateSixDigitOtp(),
         'paymentStatus': 'pending',
+        if (widget.preferredAgentId != null)
+          'preferredAgentId': widget.preferredAgentId,
+        if (widget.preferredAgentName != null)
+          'preferredAgentName': widget.preferredAgentName,
         'isReadByUser': false,
         'isHiddenFromUser': false,
       });

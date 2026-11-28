@@ -1,11 +1,11 @@
 # ServiceSphere 🛠️📍
 
-![Flutter](https://img.shields.io/badge/Flutter-3.0%2B-blue?logo=flutter)
+![Flutter](https://img.shields.io/badge/Flutter-3.44%2B-blue?logo=flutter)
 ![Firebase](https://img.shields.io/badge/Backend-Firebase-orange?logo=firebase)
 ![Status](https://img.shields.io/badge/Status-Closed%20Testing%20(Alpha)-green)
 ![License](https://img.shields.io/badge/License-MIT-purple)
 
-**ServiceSphere** is a hyperlocal home services marketplace that bridges the gap between customers and local service professionals (Electricians, Plumbers, Cleaners) in real-time. Built with **Flutter** and **Firebase**, it features a decentralized "Uber-style" job dispatch system, ensuring instant connections and secure transactions.
+**ServiceSphere** is a hyperlocal home services marketplace that bridges customers, local service professionals (Electricians, Plumbers, Cleaners, etc.), and platform administrators in real time. Built with **Flutter** and **Firebase**, it consists of three connected applications (`servicesphere`, `servicesphereagent`, `servicespherehq`) powered by **Cloud Firestore** and **Cloud Functions**.
 
 ---
 
@@ -16,43 +16,31 @@
 * **Target Region:** Rajkot, Gujarat (Pilot)
 * **Current Status:** Closed Testing (Alpha) on Google Play Store
 
-### 🚀 The Problem
-The local home services market is unorganized. Finding a reliable electrician or plumber during an emergency is difficult, often relying on word-of-mouth. Service professionals struggle with inconsistent daily work.
-
-### 💡 The Solution
-ServiceSphere provides a dual-app ecosystem:
-1.  **User App:** For customers to book services instantly.
-2.  **Partner App:** For agents to receive job alerts and manage earnings.
-3.  **Admin Panel:** For verification and platform management.
+### 💡 Ecosystem Architecture
+1. **Customer App (`servicesphere`):** Book services, compare multiple agent quotes, verify start & completion via 6-digit OTPs, pay via Razorpay (Test Mode) or Cash, chat, rate, and browse verified experts.
+2. **Partner App (`servicesphereagent`):** Nearby broadcast job feed (`geolocator` distance filtering), multi-quote bidding, before/after work proof photos, double-OTP verification, in-app wallet, and UPI/bank withdrawal requests.
+3. **Admin Panel (`servicespherehq`):** Real-time KPI & revenue dashboard (`fl_chart`), KYC agent verification, dynamic category & promo banner management, and atomic agent payout approvals/refunds.
 
 ---
 
 ## ✨ Key Features
 
-### 👤 User Application
-* **Instant Booking:** "Book Now" feature to request immediate help.
-* **Live Tracking:** Real-time agent tracking using **Google Maps API**.
-* **Secure Payments:** Integrated Wallet System for seamless transactions.
-* **Verified Reviews:** Rate and review agents after job completion.
+### 👤 Customer Application (`servicesphere`)
+* **Dynamic Service Catalog:** Categories and promotional banners synced live from Firestore.
+* **Multi-Quote Bidding:** Compare quotes, ratings, and notes from multiple agents before accepting.
+* **Verified Experts Directory:** Filter verified agents by skill/category, inspect reviews, and request directly.
+* **Double-OTP Security:** 6-digit Start Code and Completion Code for verified service delivery.
+* **Payments & History:** Razorpay Test Mode & Cash checkout, dedicated **My Bookings** tabs (Active / Completed / Cancelled), one-tap **Book Again**, and push notification deep linking.
 
-### 👷 Partner Application (Agent)
-* **Broadcast Job Feed:** Real-time "Broadcast-and-Claim" job alerts (similar to Uber).
-* **Navigation:** One-click redirection to Google Maps for customer location.
-* **Earnings Dashboard:** Track daily, weekly, and monthly income.
-* **Availability Toggle:** Switch between Online/Offline modes.
+### 👷 Partner Application (`servicesphereagent`)
+* **Nearby Job Feed:** Real-time job marketplace filtered by distance (`5 km`) and live categories.
+* **Multi-Quote Bidding & Proof Photos:** Submit/update price quotes with notes and upload after-work completion photos.
+* **Wallet & Escrow Withdrawals:** Razorpay wallet recharge, cash-job commission ledger, and UPI/bank withdrawal requests with live `PENDING` / `PAID` / `REJECTED` status tracking.
 
-### 🛡️ Admin Panel
-* **KYC Verification:** Manual approval of Agent ID proofs (Aadhaar/PAN).
-* **Service Management:** Dynamic control of service categories and pricing.
-
----
-
-## 🧠 Technical Challenges Conquered
-
-Building a multi-sided marketplace requires precise data synchronization and scalable state management. 
-* **Real-Time Job Dispatch:** Engineered a "Broadcast-and-Claim" system utilizing Firebase Cloud Functions and Firestore real-time listeners. When a user requests a service, the backend instantly calculates proximity and broadcasts the job to all online, qualified agents within the radius. The first to claim it locks the transaction, utilizing Firestore transactions to prevent double-booking.
-* **State Management Strategy:** Implemented **Provider** paired with an **MVVM (Model-View-ViewModel)** architecture. This decoupled the UI from the heavy backend business logic, ensuring smooth 60fps scrolling even when live-tracking agents on the map.
-* **Secure Ecosystem:** Handled complex role-based access control (RBAC) across three distinct interfaces (User, Agent, Admin) using custom Firebase Auth claims.
+### 🛡️ Admin Panel (`servicespherehq`)
+* **Command Center:** Live job, agent, and 10% commission revenue analytics.
+* **KYC & Wallet Management:** Approve/reject agent verification and process manual wallet recharges.
+* **Payouts & Promotions:** Pending + History payout ledger with atomic reject-and-refund transactions, dynamic category builder, and live promo banner editor.
 
 ---
 
@@ -61,28 +49,12 @@ Building a multi-sided marketplace requires precise data synchronization and sca
 | Component | Technology |
 | :--- | :--- |
 | **Frontend** | Flutter (Dart) |
-| **Backend** | Firebase (Firestore, Cloud Functions) |
-| **Auth** | Firebase Auth (Google Sign-In, Phone Auth) |
-| **Maps** | Google Maps SDK, Geocoding API |
-| **State Mgmt** | Provider |
-| **Architecture**| MVVM / Feature-First |
-
----
-
-## 📂 Explore My Other Work
-
-I specialize in end-to-end Flutter development. Check out my other featured project:
-* **[PharmaFinder](https://github.com/Dhairya-Dudakiya/PharmaFinder-Ecosystem):** A medical store discovery and delivery platform featuring distinct User, Admin, and Rider interfaces.
-
----
-
-## 👨‍💻 About the Developer
-
-Hi, I'm Dhairya Dudakiya. I hold a B.Tech in Computer Engineering and currently work as a **Freelance Flutter Developer**. I specialize in building complex, cross-platform mobile ecosystems from architecture planning to final app store deployment. 
-
-📫 **Open for Freelance Projects:** If you need a custom mobile solution, an MVP, or backend integration, let's connect! 
-* **LinkedIn:** [dhaiirya-dudakiya](https://www.linkedin.com/in/dhaiirya-dudakiya)
-* **Email:** [dhairyadudakiya52056@gmail.com](mailto:dhairyadudakiya52056@gmail.com)
+| **Backend** | Firebase (Firestore, Cloud Functions, Firebase Storage) |
+| **Auth** | Firebase Auth (Email OTP, Google Sign-In) |
+| **Maps & Geo** | `flutter_map` (`latlong2`), `geolocator`, `geocoding` |
+| **Payments** | `razorpay_flutter` (Sandbox / Test Mode) + Cash |
+| **State & Reactivity** | Real-time Firestore `StreamBuilder`s & `StatefulWidget`s |
+| **Notifications** | Firebase Cloud Messaging (`firebase_messaging`, `flutter_local_notifications`) |
 
 ---
 

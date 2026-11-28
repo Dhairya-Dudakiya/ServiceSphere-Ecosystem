@@ -754,3 +754,45 @@ exports.notifyAgentOnJobUpdate = functions.firestore
 
       return null;
     });
+
+exports.notifyCustomerOnNewQuote = functions.firestore
+    .document("serviceRequests/{jobId}/quotes/{quoteId}")
+    .onCreate(async (snap, context) => {
+      const quoteData = snap.data() || {};
+      const jobId = context.params.jobId;
+
+      try {
+        const jobDoc = await admin.firestore().collection("serviceRequests").doc(jobId).get();
+        if (!jobDoc.exists) return null;
+
+        const jobData = jobDoc.data() || {};
+        const customerId = jobData.customerId;
+        if (!customerId) return null;
+
+        const userDoc = await admin.firestore().collection("users").doc(customerId).get();
+        const fcmToken = userDoc.exists ? userDoc.data().fcmToken : null;
+        if (!fcmToken) return null;
+
+        const agentName = quoteData.agentName || "An agent";
+        const price = quoteData.price || 0;
+
+        await admin.messaging().send({
+          token: fcmToken,
+          notification: {
+            title: "New Quote Received! 💰",
+            body: `${agentName} quoted ₹${price} for '${jobData.title || "your service"}'.`,
+          },
+          data: {
+            click_action: "FLUTTER_NOTIFICATION_CLICK",
+            jobId: jobId,
+            type: "new_quote",
+          },
+          android: {notification: {sound: "default", priority: "high"}, priority: "high"},
+          apns: {payload: {aps: {sound: "default", badge: 1}}},
+        });
+      } catch (error) {
+        console.error("Error notifying customer of new quote:", error);
+      }
+
+      return null;
+    });

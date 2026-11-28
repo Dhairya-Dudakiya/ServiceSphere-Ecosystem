@@ -15,6 +15,7 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
   final _accountNumberController = TextEditingController();
   final _ifscController = TextEditingController();
   final _bankNameController = TextEditingController();
+  final _upiController = TextEditingController();
 
   bool _isLoading = false;
 
@@ -35,6 +36,16 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
     _loadBankDetails();
   }
 
+  @override
+  void dispose() {
+    _holderNameController.dispose();
+    _accountNumberController.dispose();
+    _ifscController.dispose();
+    _bankNameController.dispose();
+    _upiController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadBankDetails() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
@@ -44,13 +55,18 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
         .doc(user.uid)
         .get();
 
-    if (doc.exists && doc.data()!.containsKey('bankDetails')) {
-      final data = doc.data()!['bankDetails'] as Map<String, dynamic>;
-      _holderNameController.text = data['holderName'] ?? '';
-      _accountNumberController.text = data['accountNumber'] ?? '';
-      _ifscController.text = data['ifscCode'] ?? '';
-      _bankNameController.text = data['bankName'] ?? '';
-      setState(() {});
+    if (doc.exists) {
+      final rootData = doc.data() ?? {};
+      final bankData = rootData['bankDetails'] as Map<String, dynamic>?;
+      if (bankData != null) {
+        _holderNameController.text = bankData['holderName'] ?? '';
+        _accountNumberController.text = bankData['accountNumber'] ?? '';
+        _ifscController.text = bankData['ifscCode'] ?? '';
+        _bankNameController.text = bankData['bankName'] ?? '';
+      }
+      _upiController.text =
+          (bankData?['upiId'] ?? rootData['upiId'] ?? '').toString();
+      if (mounted) setState(() {});
     }
   }
 
@@ -67,15 +83,18 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
 
     try {
       final user = FirebaseAuth.instance.currentUser;
+      final upiId = _upiController.text.trim();
       await FirebaseFirestore.instance
           .collection('agents')
           .doc(user!.uid)
           .update({
+            'upiId': upiId,
             'bankDetails': {
               'holderName': _holderNameController.text.trim(),
               'accountNumber': _accountNumberController.text.trim(),
               'ifscCode': _ifscController.text.trim().toUpperCase(),
               'bankName': _bankNameController.text.trim(),
+              'upiId': upiId,
               'updatedAt': FieldValue.serverTimestamp(),
             },
           });
@@ -233,6 +252,26 @@ class _BankDetailsScreenState extends State<BankDetailsScreen> {
                   Icons.qr_code_rounded,
                 ),
                 validator: (val) => val!.isEmpty ? "Required" : null,
+              ),
+              const SizedBox(height: 20),
+
+              _buildInputLabel("UPI ID (For Instant Payouts)", textColor),
+              TextFormField(
+                controller: _upiController,
+                keyboardType: TextInputType.emailAddress,
+                style: TextStyle(color: textColor, fontWeight: FontWeight.w600),
+                decoration: _inputDecoration(
+                  isDark,
+                  "e.g. name@okaxis (optional)",
+                  Icons.alternate_email_rounded,
+                ),
+                validator: (val) {
+                  final trimmed = val?.trim() ?? '';
+                  if (trimmed.isNotEmpty && !trimmed.contains('@')) {
+                    return "Enter a valid UPI ID (e.g. name@upi)";
+                  }
+                  return null;
+                },
               ),
 
               const SizedBox(height: 40),

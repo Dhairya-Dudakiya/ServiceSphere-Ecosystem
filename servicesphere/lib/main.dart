@@ -5,6 +5,9 @@ import 'package:servicesphere/core/services/notification_service.dart';
 import 'package:servicesphere/features/splash/splash_screen.dart';
 import 'firebase_options.dart';
 
+final GlobalKey<NavigatorState> customerNavigatorKey =
+    GlobalKey<NavigatorState>();
+
 // --- 1. A NEW, PROFESSIONAL COLOR PALETTE ---
 // This is a more sophisticated, less saturated blue
 const Color kPrimaryColor = Color(0xFF2F5C8A);
@@ -196,6 +199,7 @@ class MyApp extends StatelessWidget {
 
     // --- 7. RETURN THE MATERIAL APP ---
     return MaterialApp(
+      navigatorKey: customerNavigatorKey,
       title: 'Service Sphere',
       theme: lightTheme,
       darkTheme: darkTheme,
