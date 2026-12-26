@@ -11,20 +11,20 @@
 
 <br />
 
-### 🚀 Try ServiceSphere on Google Play
+### 🚀 Download ServiceSphere on Google Play
 
 [![Download Customer App](https://img.shields.io/badge/Google_Play-Customer_App_%E2%80%A2_Live-34A853?style=for-the-badge&logo=google-play&logoColor=white)](https://play.google.com/store/apps/details?id=com.servicesphere.user)
 &nbsp;
-[![Download Partner App](https://img.shields.io/badge/Google_Play-Partner_App_%E2%80%A2_Alpha-414141?style=for-the-badge&logo=google-play&logoColor=white)](https://play.google.com/store/apps/details?id=com.servicesphere.agent)
+[![Download Partner App](https://img.shields.io/badge/Google_Play-Partner_App_%E2%80%A2_Live-34A853?style=for-the-badge&logo=google-play&logoColor=white)](https://play.google.com/store/apps/details?id=com.servicesphere.agent)
 
 </div>
 
 ---
 
 > [!IMPORTANT]
-> **Live Production Release:** The **Customer App** is live on the Google Play Store, and the **Partner (Agent) App** is live in Closed Alpha testing.
+> **Live on Google Play Store:** Both the **Customer App** and **Partner (Agent) App** are published and available to download.
 > - 📱 **Customer App:** [Download on Google Play](https://play.google.com/store/apps/details?id=com.servicesphere.user)
-> - 👷 **Partner / Agent App:** [Open on Google Play](https://play.google.com/store/apps/details?id=com.servicesphere.agent)
+> - 👷 **Partner / Agent App:** [Download on Google Play](https://play.google.com/store/apps/details?id=com.servicesphere.agent)
 
 **ServiceSphere** is a hyperlocal home services marketplace that bridges customers, local service professionals (Electricians, Plumbers, Cleaners, etc.), and platform administrators in real time. Built with **Flutter** and **Firebase**, it consists of three connected applications (`servicesphere`, `servicesphereagent`, `servicespherehq`) powered by **Cloud Firestore** and **Cloud Functions**.
 
@@ -54,7 +54,7 @@
 - **App Name:** ServiceSphere
 - **Domain:** Hyperlocal Marketplace / On-Demand Services
 - **Target Region:** Rajkot, Gujarat (Pilot)
-- **Current Status:** Live on Google Play Store ([Customer App](https://play.google.com/store/apps/details?id=com.servicesphere.user)) · Closed Alpha ([Partner App](https://play.google.com/store/apps/details?id=com.servicesphere.agent))
+- **Current Status:** Published & Live on Google Play Store ([Customer App](https://play.google.com/store/apps/details?id=com.servicesphere.user) · [Partner App](https://play.google.com/store/apps/details?id=com.servicesphere.agent))
 
 ### 💡 Ecosystem Architecture
 1. **Customer App (`servicesphere`):** Book services, compare multiple agent quotes, verify start & completion via 6-digit OTPs, pay via Razorpay (Test Mode) or Cash, chat, rate, and browse verified experts.
