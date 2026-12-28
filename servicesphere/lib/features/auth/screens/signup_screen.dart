@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_functions/cloud_functions.dart';
-import 'package:servicesphere/features/auth/services/auth_services.dart';
+import 'package:flutter/services.dart';
 import 'package:servicesphere/auth_gate.dart';
+import 'package:servicesphere/core/theme/app_theme.dart';
+import 'package:servicesphere/features/auth/screens/login_screen.dart';
+import 'package:servicesphere/features/auth/services/auth_services.dart';
+import 'package:servicesphere/features/auth/widgets/auth_studio_shell.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
@@ -14,265 +16,283 @@ class SignupScreen extends StatefulWidget {
 class _SignupScreenState extends State<SignupScreen> {
   bool _isLoading = false;
   bool _isObscure = true;
-  bool _isOtpSent = false;
+  bool _isConfirmObscure = true;
 
   final _formKey = GlobalKey<FormState>();
   final _authService = AuthService();
 
+  final _fullNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _fullNameController = TextEditingController();
-  final _otpController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
 
-  // --- PHASE 1: Request OTP ---
-  Future<void> _requestOtp() async {
+  Future<void> _signUp() async {
     FocusScope.of(context).unfocus();
     if (!_formKey.currentState!.validate()) return;
 
+    HapticFeedback.lightImpact();
     setState(() => _isLoading = true);
 
     try {
-      HttpsCallable callable =
-          FirebaseFunctions.instance.httpsCallable('requestEmailOTP');
-      await callable.call(<String, dynamic>{
-        'email': _emailController.text.trim(),
-      });
-
-      if (mounted) {
-        setState(() {
-          _isOtpSent = true;
-          _isLoading = false;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('OTP sent to your email!'),
-              backgroundColor: Colors.green),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text("Could not send OTP. Please try again."),
-              backgroundColor: Colors.red),
-        );
-      }
-    }
-  }
-
-  // --- PHASE 2: Verify OTP ---
-  Future<void> _verifyOtpAndSignUp() async {
-    FocusScope.of(context).unfocus();
-    if (_otpController.text.length < 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please enter the full 6-digit code'),
-            backgroundColor: Colors.red),
+      await _authService.signUpWithEmail(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+        fullName: _fullNameController.text.trim(),
       );
-      return;
-    }
-
-    setState(() => _isLoading = true);
-
-    try {
-      HttpsCallable callable =
-          FirebaseFunctions.instance.httpsCallable('verifyEmailOTP');
-      final result = await callable.call(<String, dynamic>{
-        'email': _emailController.text.trim(),
-        'otp': _otpController.text.trim(),
-        'fullName': _fullNameController.text.trim(),
-      });
-
-      String customToken = result.data['token'];
-      await FirebaseAuth.instance.signInWithCustomToken(customToken);
 
       if (mounted) {
         Navigator.pushAndRemoveUntil(
           context,
-          MaterialPageRoute(builder: (context) => const AuthGate()),
+          MaterialPageRoute(builder: (_) => const AuthGate()),
           (route) => false,
-        );
-      }
-    } on FirebaseFunctionsException catch (e) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-        // Clean error handling based on backend response
-        String errorMessage = e.code == 'permission-denied'
-            ? "Incorrect OTP. Please try again."
-            : "Server configuration error. Check backend logs.";
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(errorMessage), backgroundColor: Colors.red),
         );
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isLoading = false);
+        final c = ServiceSphereColors.of(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text("An unexpected error occurred."),
-              backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(e.toString().replaceAll('Exception:', '').trim()),
+            backgroundColor: c.red,
+            behavior: SnackBarBehavior.floating,
+          ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _signUpWithGoogle() async {
+    HapticFeedback.lightImpact();
+    setState(() => _isLoading = true);
+    try {
+      await _authService.signInWithGoogle();
+      if (mounted) {
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const AuthGate()),
+          (route) => false,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        final c = ServiceSphereColors.of(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Google sign-in failed: ${e.toString().replaceAll('Exception:', '').trim()}',
+            ),
+            backgroundColor: c.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   @override
   void dispose() {
+    _fullNameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
-    _fullNameController.dispose();
-    _otpController.dispose();
+    _confirmPasswordController.dispose();
     super.dispose();
+  }
+
+  void _goBackToLogin() {
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final Color logoColor =
-        isDarkMode ? Colors.white : Theme.of(context).colorScheme.primary;
+    final c = ServiceSphereColors.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        iconTheme:
-            IconThemeData(color: isDarkMode ? Colors.white : Colors.black),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24.0),
-            child: Form(
-              key: _formKey,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Image.asset(
-                    'assets/images/logo.png',
-                    height: 80,
-                    color: logoColor,
-                    errorBuilder: (context, error, stackTrace) =>
-                        Icon(Icons.person_add, size: 80, color: logoColor),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    _isOtpSent ? 'Verify Your Email' : 'Create Your Account',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context)
-                        .textTheme
-                        .headlineMedium
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _isOtpSent
-                        ? 'We sent a 6-digit code to ${_emailController.text}'
-                        : 'Sign up to get started',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                  ),
-                  const SizedBox(height: 32),
-                  if (!_isOtpSent) ...[
-                    TextFormField(
-                      controller: _fullNameController,
-                      decoration: const InputDecoration(
-                        labelText: 'Full Name',
-                        prefixIcon: Icon(Icons.person_outline),
-                      ),
-                      validator: (value) => value == null || value.isEmpty
-                          ? 'Please enter your name'
-                          : null,
-                    ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(
-                        labelText: 'Email',
-                        prefixIcon: Icon(Icons.email_outlined),
-                      ),
-                      validator: (value) =>
-                          value == null || !value.contains('@')
-                              ? 'Please enter a valid email'
-                              : null,
-                    ),
-                    const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _passwordController,
-                      obscureText: _isObscure,
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          icon: Icon(_isObscure
-                              ? Icons.visibility_off
-                              : Icons.visibility),
-                          onPressed: () =>
-                              setState(() => _isObscure = !_isObscure),
-                        ),
-                      ),
-                      validator: (value) => value == null || value.length < 6
-                          ? 'Password must be at least 6 characters'
-                          : null,
-                    ),
-                  ],
-                  if (_isOtpSent) ...[
-                    TextFormField(
-                      controller: _otpController,
-                      keyboardType: TextInputType.number,
-                      maxLength: 6,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          fontSize: 24,
-                          letterSpacing: 8,
-                          fontWeight: FontWeight.bold),
-                      decoration: InputDecoration(
-                        labelText: '6-Digit Code',
-                        counterText: "",
-                        prefixIcon: const Icon(Icons.security),
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    height: 50,
-                    child: ElevatedButton(
-                      onPressed: _isLoading
-                          ? null
-                          : (_isOtpSent ? _verifyOtpAndSignUp : _requestOtp),
-                      child: _isLoading
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                  color: Colors.white, strokeWidth: 2))
-                          : Text(_isOtpSent ? 'Verify & Sign Up' : 'Send OTP',
-                              style: const TextStyle(fontSize: 16)),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (!_isOtpSent)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Text('Already have an account?'),
-                        TextButton(
-                          onPressed:
-                              _isLoading ? null : () => Navigator.pop(context),
-                          child: const Text('Log In'),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
+    return CustomerAuthShell(
+      title: 'Create Account',
+      subtitle: 'Join ServiceSphere and book services in seconds',
+      isSignupTab: true,
+      onSwitchMode: _goBackToLogin,
+      backButton: Material(
+        color: Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          onTap: _goBackToLogin,
+          borderRadius: BorderRadius.circular(12),
+          child: const Padding(
+            padding: EdgeInsets.all(9),
+            child: Icon(
+              Icons.arrow_back_ios_new_rounded,
+              color: Colors.white,
+              size: 18,
             ),
           ),
+        ),
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextFormField(
+              controller: _fullNameController,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: 'Full Name',
+                prefixIcon: Icon(Icons.person_outline_rounded, size: 20),
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Please enter your name'
+                  : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: 'Email Address',
+                prefixIcon: Icon(Icons.email_outlined, size: 20),
+              ),
+              validator: (value) => value == null || !value.contains('@')
+                  ? 'Please enter a valid email'
+                  : null,
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _passwordController,
+              obscureText: _isObscure,
+              textInputAction: TextInputAction.next,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Password',
+                prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _isObscure
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded,
+                    size: 20,
+                  ),
+                  onPressed: () => setState(() => _isObscure = !_isObscure),
+                ),
+              ),
+              validator: (value) => value == null || value.length < 6
+                  ? 'Password must be at least 6 characters'
+                  : null,
+            ),
+            PasswordStrengthBar(password: _passwordController.text),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _confirmPasswordController,
+              obscureText: _isConfirmObscure,
+              textInputAction: TextInputAction.done,
+              onFieldSubmitted: (_) => _isLoading ? null : _signUp(),
+              decoration: InputDecoration(
+                labelText: 'Confirm Password',
+                prefixIcon: const Icon(Icons.verified_user_outlined, size: 20),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _isConfirmObscure
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded,
+                    size: 20,
+                  ),
+                  onPressed: () =>
+                      setState(() => _isConfirmObscure = !_isConfirmObscure),
+                ),
+              ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Please confirm your password';
+                }
+                if (value != _passwordController.text) {
+                  return 'Passwords do not match';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 22),
+            SizedBox(
+              height: 52,
+              child: ElevatedButton(
+                onPressed: _isLoading ? null : _signUp,
+                child: _isLoading
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2.5,
+                        ),
+                      )
+                    : const Text(
+                        'Create Account',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(child: Divider(color: c.border)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    'OR',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: c.textMuted,
+                    ),
+                  ),
+                ),
+                Expanded(child: Divider(color: c.border)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 50,
+              child: OutlinedButton(
+                onPressed: _isLoading ? null : _signUpWithGoogle,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: c.surfaceElevated,
+                  side: BorderSide(color: c.borderStrong),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const GoogleMarkBadge(size: 20),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Continue with Google',
+                      style: TextStyle(
+                        color: c.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

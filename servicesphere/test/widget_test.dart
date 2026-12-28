@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:servicesphere/core/theme/app_theme.dart';
+import 'package:servicesphere/features/auth/screens/login_screen.dart';
+import 'package:servicesphere/features/auth/screens/signup_screen.dart';
 import 'package:servicesphere/features/jobs/widgets/booking_card.dart';
 import 'package:servicesphere/features/jobs/widgets/job_status_timeline.dart';
 
@@ -101,5 +103,41 @@ void main() {
     await tester.pump();
 
     expect(paidAmount, 1200.0);
+  });
+
+  testWidgets('LoginScreen & SignupScreen Studio auth UI', (tester) async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildLight(ThemeData.light().textTheme),
+        home: const LoginScreen(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 650));
+
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Welcome Back'), findsOneWidget);
+    expect(find.text('Log In'), findsOneWidget);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(find.text('Forgot Password?'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Create Account'));
+    await tester.pump();
+    await tester.tap(find.text('Create Account'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 650));
+
+    expect(find.byType(SignupScreen), findsOneWidget);
+    expect(find.text('Full Name'), findsOneWidget);
+    expect(find.text('Confirm Password'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Password'),
+      'Service123!',
+    );
+    await tester.pump();
+    expect(find.text('Strong password'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

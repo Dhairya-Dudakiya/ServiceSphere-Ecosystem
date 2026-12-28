@@ -9,6 +9,8 @@ import 'package:intl/intl.dart';
 import 'package:servicesphereagent/core/services/agent_notification_service.dart';
 import 'package:servicesphereagent/core/theme/app_theme.dart';
 import 'package:servicesphereagent/core/widgets/shimmer_box.dart';
+import 'package:servicesphereagent/features/auth/screens/agent_profile_setup_screen.dart';
+import 'package:servicesphereagent/features/auth/services/auth_services.dart';
 import 'package:servicesphereagent/features/jobs/screens/job_details_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/my_active_jobs_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/my_completed_jobs_screen.dart';
@@ -328,6 +330,11 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
         final bool isOnline = agentData['isOnline'] ?? false;
         final double totalEarnings =
             (agentData['totalEarnings'] ?? 0.0).toDouble();
+        final profileStatus = PartnerProfileStatus.fromMap(agentData);
+        final firstAgentName =
+            (agentData['name'] ?? '').toString().trim().split(' ').first;
+        final liveDisplayName =
+            firstAgentName.isNotEmpty ? firstAgentName : displayName;
 
         return RefreshIndicator(
           onRefresh: _onRefresh,
@@ -340,10 +347,29 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
               _buildAppBar(
                 c: c,
                 userId: user.uid,
-                displayName: displayName,
+                displayName: liveDisplayName,
                 photoUrl: photoUrl,
                 isOnline: isOnline,
+                hasProfileReminder: profileStatus.hasPendingDetails,
               ),
+              if (profileStatus.hasPendingDetails)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: _PartnerProfileReminderCard(
+                      c: c,
+                      remainingItems: profileStatus.remainingItems,
+                      onCompleteTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const AgentProfileSetupScreen(
+                            isPostSkipEdit: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 sliver: SliverToBoxAdapter(
@@ -431,6 +457,7 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
     required String displayName,
     required String photoUrl,
     required bool isOnline,
+    required bool hasProfileReminder,
   }) {
     return SliverAppBar(
       floating: true,
@@ -559,7 +586,7 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
                     );
                   },
                 ),
-                if (hasNotifications)
+                if (hasNotifications || hasProfileReminder)
                   Positioned(
                     right: 11,
                     top: 11,
@@ -579,6 +606,101 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
         ),
         const SizedBox(width: 6),
       ],
+    );
+  }
+}
+
+class _PartnerProfileReminderCard extends StatelessWidget {
+  final AgentColors c;
+  final List<String> remainingItems;
+  final VoidCallback onCompleteTap;
+
+  const _PartnerProfileReminderCard({
+    required this.c,
+    required this.remainingItems,
+    required this.onCompleteTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.amber.withValues(alpha: c.isDark ? 0.12 : 0.08),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: c.amber.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: c.amber.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.notifications_active_rounded,
+                  size: 18,
+                  color: c.amber,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Finish Partner Setup',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'Still needed: ${remainingItems.join(', ')}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: ElevatedButton.icon(
+              onPressed: onCompleteTap,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: c.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 9,
+                ),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              icon: const Icon(Icons.edit_note_rounded, size: 17),
+              label: const Text(
+                'Complete Details',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

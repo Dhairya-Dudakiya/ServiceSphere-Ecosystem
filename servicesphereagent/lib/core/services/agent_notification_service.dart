@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:servicesphereagent/features/auth/screens/agent_profile_setup_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/job_details_screen.dart';
 import 'package:servicesphereagent/firebase_options.dart';
 import 'package:servicesphereagent/main.dart';
@@ -155,6 +156,23 @@ class AgentNotificationService {
   Future<void> _navigateToJob(String? jobId) async {
     final trimmed = jobId?.trim() ?? '';
     if (trimmed.isEmpty) return;
+
+    if (trimmed == 'profile_setup') {
+      void pushSetup() {
+        agentNavigatorKey.currentState?.push(
+          MaterialPageRoute(
+            builder: (_) => const AgentProfileSetupScreen(isPostSkipEdit: true),
+          ),
+        );
+      }
+
+      if (agentNavigatorKey.currentState == null) {
+        Future.delayed(const Duration(milliseconds: 500), pushSetup);
+      } else {
+        pushSetup();
+      }
+      return;
+    }
 
     try {
       final jobSnap = await FirebaseFirestore.instance

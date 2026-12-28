@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:servicesphereagent/core/theme/app_theme.dart';
 import 'package:servicesphereagent/core/widgets/shimmer_box.dart';
+import 'package:servicesphereagent/features/auth/screens/agent_profile_setup_screen.dart';
+import 'package:servicesphereagent/features/auth/services/auth_services.dart';
 import 'package:servicesphereagent/features/notification/agent_notification_screen.dart';
 import 'package:servicesphereagent/features/wallet/screens/wallet_screen.dart';
 import '../../auth/screens/agent_login_screen.dart';
@@ -16,7 +18,7 @@ class AgentProfileScreen extends StatelessWidget {
   const AgentProfileScreen({super.key});
 
   Future<void> _logout(BuildContext context) async {
-    await FirebaseAuth.instance.signOut();
+    await AgentAuthService().signOut();
     if (context.mounted) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const AgentLoginScreen()),
@@ -85,13 +87,16 @@ class AgentProfileScreen extends StatelessWidget {
           final data = snapshot.data!.data() as Map<String, dynamic>;
           final String name = (data['name'] ?? 'Partner').toString();
           final String email = (data['email'] ?? user.email ?? '').toString();
-          final String category = (data['category'] ?? 'General').toString();
+          final String rawCategory = (data['category'] ?? '').toString().trim();
+          final String category =
+              rawCategory.isNotEmpty ? rawCategory : 'Skill not set';
           final bool isVerified = data['isVerified'] ?? false;
           final double rating = (data['rating'] ?? 0).toDouble();
           final int jobsCompleted =
               ((data['completedJobs'] ?? data['jobsCompleted'] ?? 0) as num)
                   .toInt();
 
+          final profileStatus = PartnerProfileStatus.fromMap(data);
           final double completion = _calculateCompletion(data);
           final int completionPercent = (completion * 100).toInt();
 
@@ -261,17 +266,52 @@ class AgentProfileScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          completion < 1.0
-                              ? 'Complete your profile & KYC to unlock instant trust.'
-                              : 'Your partner profile is 100% verified.',
+                          profileStatus.hasPendingDetails
+                              ? 'Remaining: ${profileStatus.remainingItems.join(', ')}'
+                              : completion < 1.0
+                                  ? 'Complete your profile & KYC to unlock instant trust.'
+                                  : 'Your partner profile is 100% verified.',
                           style: TextStyle(
-                            color: completion < 1.0
-                                ? c.textSecondary
-                                : c.primary,
+                            color: profileStatus.hasPendingDetails
+                                ? c.amber
+                                : (completion < 1.0
+                                    ? c.textSecondary
+                                    : c.primary),
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                        if (profileStatus.hasPendingDetails) ...[
+                          const SizedBox(height: 10),
+                          TextButton.icon(
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const AgentProfileSetupScreen(
+                                  isPostSkipEdit: true,
+                                ),
+                              ),
+                            ),
+                            style: TextButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            icon: Icon(
+                              Icons.edit_note_rounded,
+                              size: 17,
+                              color: c.primary,
+                            ),
+                            label: Text(
+                              'Fill Missing Details',
+                              style: TextStyle(
+                                color: c.primary,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

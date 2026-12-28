@@ -1,12 +1,13 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:firebase_messaging/firebase_messaging.dart'; // Added for Notifications
 
 class AuthService {
-  final FirebaseAuth _auth = FirebaseAuth.instance;
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final GoogleSignIn _googleSignIn = GoogleSignIn();
+  FirebaseAuth get _auth => FirebaseAuth.instance;
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
+  GoogleSignIn get _googleSignIn => GoogleSignIn();
 
   // --- PRIVATE HELPER: Save FCM Token ---
   // This is the "Magic" that fixes your missing fcmToken field.
@@ -29,11 +30,11 @@ class AuthService {
           await _firestore.collection('users').doc(uid).set({
             'fcmToken': token,
           }, SetOptions(merge: true));
-          print("FCM Token updated for user: $uid");
+          debugPrint("FCM Token updated for user: $uid");
         }
       }
     } catch (e) {
-      print("Error saving FCM token: $e");
+      debugPrint("Error saving FCM token: $e");
     }
   }
 
@@ -171,7 +172,7 @@ class AuthService {
       await _googleSignIn.signOut();
       await _auth.signOut();
     } catch (e) {
-      print("Error during sign out: $e");
+      debugPrint("Error during sign out: $e");
       // Still attempt Firebase sign out even if Google fails
       await _auth.signOut();
     }
