@@ -1,7 +1,7 @@
 name: servicesphere
 description: "A new Flutter project."
 publish_to: "none"
-version: 1.0.0+4
+version: 1.1.0+5
 
 environment:
   sdk: ">=3.2.0 <4.0.0" # Use a standard SDK range
@@ -50,5 +50,20 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: true
+  remove_alpha_ios: true
   image_path: "lib/assets/images/icon.png"
-  # adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_background: "#0C1521"
+  adaptive_icon_foreground: "lib/assets/images/icon_foreground.png"
+  min_sdk_android: 21
+  web:
+    generate: true
+    image_path: "lib/assets/images/icon.png"
+    background_color: "#0C1521"
+    theme_color: "#2F5C8A"
+  windows:
+    generate: true
+    image_path: "lib/assets/images/icon.png"
+    icon_size: 48
+  macos:
+    generate: true
+    image_path: "lib/assets/images/icon.png"

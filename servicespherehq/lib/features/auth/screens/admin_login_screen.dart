@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../../dashboard/screens/admin_dashboard_screen.dart';
-import 'admin_signup_screen.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:servicespherehq/core/theme/app_theme.dart';
+import 'package:servicespherehq/features/auth/screens/admin_signup_screen.dart';
+import 'package:servicespherehq/features/dashboard/screens/admin_dashboard_screen.dart';
 
 class AdminLoginScreen extends StatefulWidget {
   const AdminLoginScreen({super.key});
@@ -17,11 +18,19 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
   bool _isLoading = false;
   bool _isObscure = true;
 
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
   Future<void> _login() async {
+    final c = AdminColors.of(context);
     if (_emailController.text.isEmpty || _passwordController.text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text("Please fill all fields"),
+          content: Text('Please fill all fields'),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -31,7 +40,6 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
     setState(() => _isLoading = true);
 
     try {
-      // 1. Authenticate with Firebase Auth
       final userCredential = await FirebaseAuth.instance
           .signInWithEmailAndPassword(
             email: _emailController.text.trim(),
@@ -39,25 +47,22 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
           );
 
       final user = userCredential.user;
-      if (user == null) throw Exception("Login failed");
+      if (user == null) throw Exception('Login failed');
 
-      // 2. CHECK ROLE (Security Step)
       final doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid)
           .get();
 
-      // If document doesn't exist OR role is not admin
       if (!doc.exists || doc.data()?['role'] != 'admin') {
-        await FirebaseAuth.instance.signOut(); // Kick them out immediately
-        throw Exception("Access Denied: You do not have Admin privileges.");
+        await FirebaseAuth.instance.signOut();
+        throw Exception('Access Denied: You do not have Admin privileges.');
       }
 
-      // 3. Navigate to Dashboard
       if (mounted) {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(builder: (context) => const AdminDashboardScreen()),
+          MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
         );
       }
     } catch (e) {
@@ -65,9 +70,9 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              "Error: ${e.toString().replaceAll('Exception:', '').trim()}",
+              'Error: ${e.toString().replaceAll('Exception:', '').trim()}',
             ),
-            backgroundColor: Colors.redAccent,
+            backgroundColor: c.red,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -79,194 +84,148 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    // Premium Admin Colors
-    final bgColor = isDark
-        ? const Color(0xFF0F172A)
-        : const Color(0xFFF4F7FC); // Deep Slate for Admin Dark
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = isDark ? Colors.white : const Color(0xFF111827);
-    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
-    final primaryColor = isDark ? Colors.blueAccent : const Color(0xFF1E88E5);
+    final c = AdminColors.of(context);
 
     return Scaffold(
-      backgroundColor: bgColor,
+      backgroundColor: c.bg,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Container(
             width: double.infinity,
-            constraints: const BoxConstraints(
-              maxWidth: 420,
-            ), // Responsive max width for Web/Desktop
-            padding: const EdgeInsets.all(40),
+            constraints: const BoxConstraints(maxWidth: 420),
+            padding: const EdgeInsets.all(32),
             decoration: BoxDecoration(
-              color: cardColor,
+              color: c.surface,
               borderRadius: BorderRadius.circular(24),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(isDark ? 0.3 : 0.05),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ],
+              border: Border.all(color: c.border),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // --- LOGO SECTION ---
-                Icon(
-                  Icons.admin_panel_settings_rounded,
-                  size: 64,
-                  color: primaryColor,
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: c.indigo.withValues(alpha: 0.4)),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.asset(
+                        'lib/assets/images/logo.png',
+                        width: 72,
+                        height: 72,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 18),
                 Text(
-                  "ServiceSphere HQ",
+                  'ServiceSphere HQ',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 26,
+                    fontSize: 25,
                     fontWeight: FontWeight.w800,
-                    color: textColor,
+                    color: c.textPrimary,
                     letterSpacing: -0.5,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
                 Text(
-                  "Admin Access Portal",
+                  'Executive Command & Dispatch Portal',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: subTextColor,
-                    fontSize: 15,
+                    color: c.textSecondary,
+                    fontSize: 13.5,
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-                const SizedBox(height: 40),
-
-                // --- EMAIL ---
+                const SizedBox(height: 30),
                 Text(
-                  "Email Address",
+                  'Admin Email',
                   style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                    color: textColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                    color: c.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 8),
                 TextFormField(
                   controller: _emailController,
                   keyboardType: TextInputType.emailAddress,
-                  style: TextStyle(
-                    color: textColor,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  decoration: _inputDecoration(
-                    isDark,
-                    "admin@servicesphere.com",
-                    Icons.email_outlined,
+                  style: TextStyle(color: c.textPrimary),
+                  decoration: const InputDecoration(
+                    hintText: 'admin@servicesphere.com',
+                    prefixIcon: Icon(Icons.email_outlined, size: 20),
                   ),
                 ),
-                const SizedBox(height: 20),
-
-                // --- PASSWORD ---
+                const SizedBox(height: 16),
                 Text(
-                  "Password",
+                  'Password',
                   style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                    color: textColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12.5,
+                    color: c.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 8),
                 TextFormField(
                   controller: _passwordController,
                   obscureText: _isObscure,
-                  style: TextStyle(
-                    color: textColor,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  decoration:
-                      _inputDecoration(
-                        isDark,
-                        "Enter your password",
-                        Icons.lock_outline_rounded,
-                      ).copyWith(
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            _isObscure
-                                ? Icons.visibility_off_rounded
-                                : Icons.visibility_rounded,
-                            color: subTextColor,
-                            size: 20,
-                          ),
-                          onPressed: () =>
-                              setState(() => _isObscure = !_isObscure),
-                        ),
+                  style: TextStyle(color: c.textPrimary),
+                  decoration: InputDecoration(
+                    hintText: 'Enter your password',
+                    prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _isObscure
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                        size: 20,
                       ),
+                      onPressed: () =>
+                          setState(() => _isObscure = !_isObscure),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 32),
-
-                // --- LOGIN BUTTON ---
+                const SizedBox(height: 26),
                 SizedBox(
-                  height: 52,
+                  height: 50,
                   child: ElevatedButton(
                     onPressed: _isLoading ? null : _login,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: primaryColor,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
                     child: _isLoading
                         ? const SizedBox(
-                            height: 24,
-                            width: 24,
+                            height: 22,
+                            width: 22,
                             child: CircularProgressIndicator(
                               color: Colors.white,
                               strokeWidth: 2.5,
                             ),
                           )
-                        : const Text(
-                            "Secure Login",
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
+                        : const Text('Enter Command Center'),
                   ),
                 ),
-
-                const SizedBox(height: 24),
-
-                // --- CONNECTED SIGN UP BUTTON ---
+                const SizedBox(height: 18),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      "Need an account?",
-                      style: TextStyle(color: subTextColor, fontSize: 14),
+                      'Need an account?',
+                      style: TextStyle(color: c.textSecondary, fontSize: 13.5),
                     ),
                     TextButton(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const AdminSignupScreen(),
-                          ),
-                        );
-                      },
-                      style: TextButton.styleFrom(
-                        foregroundColor: primaryColor,
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const AdminSignupScreen(),
+                        ),
                       ),
                       child: const Text(
-                        "Sign Up",
-                        style: TextStyle(fontWeight: FontWeight.bold),
+                        'Sign Up',
+                        style: TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
                   ],
@@ -274,43 +233,6 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  // --- HELPER FOR PREMIUM INPUT FIELDS ---
-  InputDecoration _inputDecoration(bool isDark, String hint, IconData icon) {
-    final fillColor = isDark ? const Color(0xFF0F172A) : Colors.grey.shade50;
-    final borderColor = isDark ? Colors.white10 : Colors.grey.shade200;
-
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: TextStyle(
-        color: isDark ? Colors.grey[600] : Colors.grey.shade400,
-        fontSize: 14,
-      ),
-      prefixIcon: Icon(
-        icon,
-        color: isDark ? Colors.grey[500] : Colors.grey.shade500,
-        size: 20,
-      ),
-      filled: true,
-      fillColor: fillColor,
-      contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: borderColor),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: borderColor),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(
-          color: isDark ? Colors.blueAccent : const Color(0xFF1E88E5),
-          width: 2,
         ),
       ),
     );

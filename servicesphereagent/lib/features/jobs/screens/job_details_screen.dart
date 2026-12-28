@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -8,7 +9,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:pinput/pinput.dart';
+import 'package:servicesphereagent/core/theme/app_theme.dart';
 import 'package:servicesphereagent/features/chat/screens/chat_screen.dart';
+import 'package:servicesphereagent/features/jobs/widgets/partner_job_timeline.dart';
 
 class JobDetailsScreen extends StatefulWidget {
   final String jobId;
@@ -28,8 +31,6 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
   bool _isLoading = false;
   bool _isUploadingProof = false;
   final String _currentUid = FirebaseAuth.instance.currentUser!.uid;
-
-  // ─── LAUNCH MAPS ───────────────────────────────────────────────────────────
 
   Future<void> _launchMap(GeoPoint? location, String address) async {
     Uri googleMapsUrl;
@@ -54,14 +55,12 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Could not open maps.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open maps.')),
+        );
       }
     }
   }
-
-  // ─── MAKE CALL ─────────────────────────────────────────────────────────────
 
   Future<void> _makePhoneCall(String? phoneNumber) async {
     if (phoneNumber == null || phoneNumber.isEmpty) {
@@ -84,9 +83,10 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
   }
 
-  // ─── QUOTE DIALOG (MULTI-QUOTE BIDDING) ───────────────────────────────────
-
-  Future<void> _showQuoteDialog({double? existingPrice, String? existingNote}) async {
+  Future<void> _showQuoteDialog({
+    double? existingPrice,
+    String? existingNote,
+  }) async {
     final result = await showDialog<({double price, String note})>(
       context: context,
       builder: (_) => _QuoteDialog(
@@ -103,6 +103,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     double quotePrice, {
     String note = '',
   }) async {
+    await HapticFeedback.mediumImpact();
     setState(() => _isLoading = true);
     try {
       final agentRef = FirebaseFirestore.instance
@@ -170,6 +171,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
           const SnackBar(
             content: Text('Quote sent! Waiting for customer selection.'),
             backgroundColor: Colors.green,
+            behavior: SnackBarBehavior.floating,
           ),
         );
       }
@@ -184,29 +186,38 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
   }
 
-  // ─── UPLOAD AFTER-WORK COMPLETION PHOTO ────────────────────────────────────
-
   Future<void> _pickAndUploadCompletionProof() async {
+    final c = AgentColors.of(context);
     final picker = ImagePicker();
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
+      backgroundColor: c.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => SafeArea(
         child: Wrap(
           children: [
             ListTile(
-              leading: const Icon(Icons.camera_alt_rounded, color: Colors.teal),
-              title: const Text('Take Work Proof Photo'),
+              leading: Icon(Icons.camera_alt_rounded, color: c.teal),
+              title: Text(
+                'Take Work Proof Photo',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: c.textPrimary,
+                ),
+              ),
               onTap: () => Navigator.pop(ctx, ImageSource.camera),
             ),
             ListTile(
-              leading: const Icon(
-                Icons.photo_library_rounded,
-                color: Colors.teal,
+              leading: Icon(Icons.photo_library_rounded, color: c.teal),
+              title: Text(
+                'Choose from Gallery',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: c.textPrimary,
+                ),
               ),
-              title: const Text('Choose from Gallery'),
               onTap: () => Navigator.pop(ctx, ImageSource.gallery),
             ),
           ],
@@ -245,6 +256,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
           const SnackBar(
             content: Text('Work proof photo uploaded!'),
             backgroundColor: Colors.green,
+            behavior: SnackBarBehavior.floating,
           ),
         );
       }
@@ -262,9 +274,8 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
   }
 
-  // ─── REQUEST PAYMENT ───────────────────────────────────────────────────────
-
   Future<void> _requestPayment() async {
+    await HapticFeedback.mediumImpact();
     setState(() => _isLoading = true);
     try {
       await FirebaseFirestore.instance
@@ -281,8 +292,6 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
       if (mounted) setState(() => _isLoading = false);
     }
   }
-
-  // ─── VERIFY OTP (CLOUD FUNCTION WITH FIRESTORE FALLBACK) ──────────────────
 
   Future<String?> _verifyAgentOTP(
     String otp,
@@ -318,7 +327,9 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
       if (!mounted) return null;
 
       if (response.data['success'] == true) {
+        await HapticFeedback.mediumImpact();
         if (sheetContext.mounted) Navigator.pop(sheetContext);
+        if (!mounted) return null;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -336,8 +347,6 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
         'verifyJobOTP failed [${e.code}]: ${e.message} details=${e.details}',
       );
 
-      // Fall back to direct Firestore verification when the Cloud Function is
-      // not deployed or returns a generic internal/transport error.
       if (const {
         'internal',
         'not-found',
@@ -349,7 +358,9 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
         if (!mounted) return null;
 
         if (fallbackError == null) {
+          await HapticFeedback.mediumImpact();
           if (sheetContext.mounted) Navigator.pop(sheetContext);
+          if (!mounted) return null;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -375,8 +386,6 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
   }
 
-  /// Direct Firestore verification fallback used when `verifyJobOTP` is not
-  /// deployed or unreachable. Returns `null` on success or an error message.
   Future<String?> _verifyOtpViaFirestore(String otp, String type) async {
     try {
       final jobRef = FirebaseFirestore.instance
@@ -493,13 +502,12 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
   }
 
-  // ─── OTP BOTTOM SHEET UI ───────────────────────────────────────────────────
-
   void _showOtpVerificationSheet(String type) {
+    final c = AgentColors.of(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: c.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -510,27 +518,34 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     );
   }
 
-  // ─── CANCEL JOB ────────────────────────────────────────────────────────────
-
   Future<void> _cancelJob() async {
+    final c = AgentColors.of(context);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Cancel Job?'),
-        content: const Text(
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: c.border),
+        ),
+        title: Text(
+          'Cancel Job?',
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
+        ),
+        content: Text(
           'This will remove you from this job and send it back to the marketplace.',
+          style: TextStyle(color: c.textSecondary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('No'),
+            child: const Text('Keep Job'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
+            child: Text(
               'Yes, Cancel',
-              style: TextStyle(color: Colors.red),
+              style: TextStyle(color: c.red, fontWeight: FontWeight.w700),
             ),
           ),
         ],
@@ -571,21 +586,19 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
   }
 
-  // ─── UPDATE STATUS (WITH WALLET GATEKEEPER) ────────────────────────────────
-
   Future<void> _updateStatus(String newStatus, {double? quotePrice}) async {
+    await HapticFeedback.mediumImpact();
     setState(() => _isLoading = true);
 
     try {
-      // 1. THE GATEKEEPER: Check wallet balance BEFORE accepting or quoting
       if (newStatus == 'accepted') {
         final agentDoc = await FirebaseFirestore.instance
             .collection('agents')
             .doc(_currentUid)
             .get();
 
-        final double walletBalance = (agentDoc.data()?['walletBalance'] ?? 0)
-            .toDouble();
+        final double walletBalance =
+            (agentDoc.data()?['walletBalance'] ?? 0).toDouble();
 
         if (walletBalance < 500.0) {
           if (mounted) {
@@ -601,11 +614,10 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
             );
           }
           setState(() => _isLoading = false);
-          return; // STOP THE FUNCTION - DO NOT ACCEPT OR QUOTE
+          return;
         }
       }
 
-      // 2. If balance is sufficient, proceed with the transaction
       final docRef = FirebaseFirestore.instance
           .collection('serviceRequests')
           .doc(widget.jobId);
@@ -674,12 +686,9 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
   }
 
-  // ─── BUILD ─────────────────────────────────────────────────────────────────
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AgentColors.of(context);
 
     return StreamBuilder<DocumentSnapshot>(
       stream: FirebaseFirestore.instance
@@ -711,77 +720,97 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
             : 'ASAP';
 
         return Scaffold(
-          backgroundColor: isDark
-              ? const Color(0xFF121212)
-              : const Color(0xFFF4F6F9),
+          backgroundColor: c.bg,
           appBar: AppBar(
-            backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+            backgroundColor: c.surface,
             elevation: 0,
             centerTitle: true,
             leading: IconButton(
               icon: Icon(
                 Icons.arrow_back_ios_new_rounded,
-                color: isDark ? Colors.white : Colors.black87,
+                color: c.textPrimary,
                 size: 20,
               ),
               onPressed: () => Navigator.pop(context),
             ),
-            title: const Text(
+            title: Text(
               'Job Details',
-              style: TextStyle(fontWeight: FontWeight.bold),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+              ),
             ),
           ),
           body: Column(
             children: [
               Expanded(
                 child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // ── JOB PHOTO ──────────────────────────────────
+                      StreamBuilder<DocumentSnapshot>(
+                        stream: FirebaseFirestore.instance
+                            .collection('serviceRequests')
+                            .doc(widget.jobId)
+                            .collection('quotes')
+                            .doc(_currentUid)
+                            .snapshots(),
+                        builder: (context, qSnap) {
+                          final bool hasQuote =
+                              qSnap.hasData && qSnap.data!.exists;
+                          return PartnerJobTimeline(
+                            status: status,
+                            paymentStatus: paymentStatus,
+                            hasSubmittedQuote: hasQuote,
+                          );
+                        },
+                      ),
+
                       if (imageUrl != null && imageUrl.isNotEmpty) ...[
                         GestureDetector(
                           onTap: () => showDialog(
                             context: context,
-                            builder: (ctx) => Dialog(
+                            builder: (_) => Dialog(
                               backgroundColor: Colors.transparent,
                               child: InteractiveViewer(
                                 child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(16),
+                                  borderRadius: BorderRadius.circular(18),
                                   child: Image.network(imageUrl),
                                 ),
                               ),
                             ),
                           ),
                           child: Container(
-                            height: 220,
+                            height: 210,
                             width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 20),
+                            margin: const EdgeInsets.only(bottom: 16),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: c.border),
                               image: DecorationImage(
                                 image: NetworkImage(imageUrl),
                                 fit: BoxFit.cover,
                               ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withOpacity(0.1),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
                             ),
                             child: Container(
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(20),
                                 color: Colors.black26,
                               ),
-                              child: const Center(
-                                child: Icon(
+                              alignment: Alignment.bottomRight,
+                              padding: const EdgeInsets.all(12),
+                              child: Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: Colors.black54,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(
                                   Icons.fullscreen_rounded,
                                   color: Colors.white,
-                                  size: 32,
+                                  size: 20,
                                 ),
                               ),
                             ),
@@ -789,10 +818,9 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                         ),
                       ],
 
-                      // ── WORK COMPLETION PROOF PHOTO ────────────────
                       if (completionImageUrl != null &&
                           completionImageUrl.isNotEmpty) ...[
-                        _buildSectionHeader('Work Completed Proof'),
+                        _buildSectionHeader(c, 'Work Completed Proof'),
                         const SizedBox(height: 8),
                         GestureDetector(
                           onTap: () => showDialog(
@@ -801,7 +829,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                               backgroundColor: Colors.transparent,
                               child: InteractiveViewer(
                                 child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(16),
+                                  borderRadius: BorderRadius.circular(18),
                                   child: Image.network(completionImageUrl),
                                 ),
                               ),
@@ -810,9 +838,10 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                           child: Container(
                             height: 170,
                             width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 20),
+                            margin: const EdgeInsets.only(bottom: 16),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: c.border),
                               image: DecorationImage(
                                 image: NetworkImage(completionImageUrl),
                                 fit: BoxFit.cover,
@@ -822,82 +851,76 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                         ),
                       ],
 
-                      // ── SCHEDULE BANNER ────────────────────────────
                       Container(
                         width: double.infinity,
                         margin: const EdgeInsets.only(bottom: 16),
                         padding: const EdgeInsets.symmetric(
                           vertical: 14,
-                          horizontal: 18,
+                          horizontal: 16,
                         ),
                         decoration: BoxDecoration(
-                          color: Colors.orange.shade50,
+                          color: c.amber.withValues(
+                            alpha: c.isDark ? 0.14 : 0.08,
+                          ),
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Colors.orange.shade200),
+                          border: Border.all(
+                            color: c.amber.withValues(alpha: 0.35),
+                          ),
                         ),
                         child: Row(
                           children: [
                             Container(
                               padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
-                                color: Colors.orange.shade100,
+                                color: c.amber.withValues(alpha: 0.16),
                                 shape: BoxShape.circle,
                               ),
                               child: Icon(
                                 Icons.calendar_today_rounded,
-                                color: Colors.orange.shade800,
+                                color: c.amber,
                                 size: 18,
                               ),
                             ),
                             const SizedBox(width: 14),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'SCHEDULED FOR',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.orange.shade800,
-                                    letterSpacing: 0.5,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'SCHEDULED FOR',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: c.amber,
+                                      letterSpacing: 0.6,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  scheduledStr,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
-                                    color: Colors.black87,
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    scheduledStr,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14.5,
+                                      color: c.textPrimary,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ],
                         ),
                       ),
 
-                      // ── PRICE CARD ─────────────────────────────────
                       Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.all(24),
+                        padding: const EdgeInsets.all(22),
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              theme.colorScheme.primary,
-                              theme.colorScheme.primary.withOpacity(0.75),
-                            ],
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF059669), Color(0xFF0D9488)],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           ),
                           borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: theme.colorScheme.primary.withOpacity(0.3),
-                              blurRadius: 12,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
                         ),
                         child: Column(
                           children: [
@@ -905,28 +928,31 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                               category.toUpperCase(),
                               style: const TextStyle(
                                 color: Colors.white70,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 1.5,
-                                fontSize: 12,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              price > 0
-                                  ? '₹ ${price.toStringAsFixed(0)}'
-                                  : 'Needs Quote',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 38,
-                                fontWeight: FontWeight.w900,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.4,
+                                fontSize: 11.5,
                               ),
                             ),
                             const SizedBox(height: 6),
-                            const Text(
-                              'Estimated Earnings',
-                              style: TextStyle(
+                            Text(
+                              price > 0
+                                  ? '₹${price.toStringAsFixed(0)}'
+                                  : 'Open for Quotes',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 34,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              price > 0
+                                  ? 'Confirmed Job Amount'
+                                  : 'Submit your competitive price',
+                              style: const TextStyle(
                                 color: Colors.white70,
-                                fontSize: 13,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
                           ],
@@ -934,28 +960,25 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                       ),
                       const SizedBox(height: 20),
 
-                      // ── DESCRIPTION ────────────────────────────────
-                      _buildSectionHeader('Problem Description'),
-                      const SizedBox(height: 10),
+                      _buildSectionHeader(c, 'Problem Description'),
+                      const SizedBox(height: 8),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(18),
                         decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF2A2A2A)
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Colors.grey.shade200),
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: c.border),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               title,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w800,
-                                color: Colors.black87,
+                                color: c.textPrimary,
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -963,8 +986,8 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                               description,
                               style: TextStyle(
                                 fontSize: 14,
-                                color: Colors.grey.shade600,
-                                height: 1.6,
+                                color: c.textSecondary,
+                                height: 1.55,
                               ),
                             ),
                           ],
@@ -972,18 +995,15 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                       ),
                       const SizedBox(height: 20),
 
-                      // ── LOCATION & CUSTOMER ────────────────────────
-                      _buildSectionHeader('Location & Customer'),
-                      const SizedBox(height: 10),
+                      _buildSectionHeader(c, 'Location & Customer'),
+                      const SizedBox(height: 8),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(18),
                         decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF2A2A2A)
-                              : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Colors.grey.shade200),
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: c.border),
                         ),
                         child: Column(
                           children: [
@@ -991,6 +1011,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                               children: [
                                 Expanded(
                                   child: _buildDetailRow(
+                                    c,
                                     Icons.location_on_rounded,
                                     'Address',
                                     address,
@@ -1005,7 +1026,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                                     color: Colors.white,
                                   ),
                                   style: IconButton.styleFrom(
-                                    backgroundColor: Colors.blue,
+                                    backgroundColor: c.accentBlue,
                                   ),
                                   tooltip: 'Navigate',
                                 ),
@@ -1013,11 +1034,12 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                             ),
                             if (status != 'pending' &&
                                 status != 'pending_quote') ...[
-                              const Divider(height: 28),
+                              Divider(height: 28, color: c.border),
                               Row(
                                 children: [
                                   Expanded(
                                     child: _buildDetailRow(
+                                      c,
                                       Icons.person_rounded,
                                       'Customer',
                                       customerName,
@@ -1034,7 +1056,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                                           color: Colors.white,
                                         ),
                                         style: IconButton.styleFrom(
-                                          backgroundColor: Colors.green,
+                                          backgroundColor: c.primary,
                                         ),
                                       ),
                                       const SizedBox(width: 8),
@@ -1053,7 +1075,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                                           color: Colors.white,
                                         ),
                                         style: IconButton.styleFrom(
-                                          backgroundColor: Colors.indigo,
+                                          backgroundColor: c.indigo,
                                         ),
                                       ),
                                     ],
@@ -1064,41 +1086,32 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 32),
+                      const SizedBox(height: 28),
                     ],
                   ),
                 ),
               ),
 
-              // ── BOTTOM ACTION BAR ─────────────────────────────────
               Container(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
                 decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.06),
-                      blurRadius: 12,
-                      offset: const Offset(0, -4),
-                    ),
-                  ],
+                  color: c.surface,
+                  border: Border(top: BorderSide(color: c.border)),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _buildActionArea(status, paymentStatus, price),
+                    _buildActionArea(c, status, paymentStatus, price),
                     if (status == 'accepted') ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       SizedBox(
                         width: double.infinity,
                         child: TextButton(
                           onPressed: _isLoading ? null : _cancelJob,
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.red,
-                          ),
+                          style: TextButton.styleFrom(foregroundColor: c.red),
                           child: const Text(
                             'Cancel Job',
-                            style: TextStyle(fontWeight: FontWeight.bold),
+                            style: TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
                       ),
@@ -1113,9 +1126,12 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     );
   }
 
-  // ─── ACTION AREA (STATE MACHINE) ───────────────────────────────────────────
-
-  Widget _buildActionArea(String status, String paymentStatus, double price) {
+  Widget _buildActionArea(
+    AgentColors c,
+    String status,
+    String paymentStatus,
+    double price,
+  ) {
     if (status == 'pending_quote' || (status == 'pending' && price == 0)) {
       return StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance
@@ -1134,7 +1150,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
             if (qStatus == 'declined') {
               return _buildPrimaryButton(
                 label: 'QUOTE DECLINED • SEND NEW QUOTE',
-                color: Colors.orange,
+                color: c.amber,
                 icon: Icons.refresh_rounded,
                 onPressed: () => _showQuoteDialog(
                   existingPrice: qPrice,
@@ -1147,8 +1163,9 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 _buildStatusContainer(
-                  'YOUR QUOTE: ₹${qPrice.toStringAsFixed(0)} (WAITING FOR CUSTOMER)',
-                  Colors.orange,
+                  c,
+                  'YOUR QUOTE: ₹${qPrice.toStringAsFixed(0)} (WAITING CUSTOMER)',
+                  c.amber,
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -1169,8 +1186,8 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
           }
 
           return _buildPrimaryButton(
-            label: 'QUOTE PRICE',
-            color: Colors.blueAccent,
+            label: 'Quote Your Price',
+            color: c.primary,
             icon: Icons.attach_money_rounded,
             onPressed: _showQuoteDialog,
           );
@@ -1179,16 +1196,17 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     }
     if (status == 'pending') {
       return _buildPrimaryButton(
-        label: 'ACCEPT JOB',
-        color: Colors.green,
+        label: 'Accept Job',
+        color: c.primary,
         icon: Icons.check_circle_outline_rounded,
         onPressed: () => _updateStatus('accepted'),
       );
     }
     if (status == 'pending_approval') {
       return _buildStatusContainer(
+        c,
         'WAITING FOR CUSTOMER APPROVAL',
-        Colors.orange,
+        c.amber,
       );
     }
     if (status == 'accepted') {
@@ -1205,8 +1223,9 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
         );
       } else if (paymentStatus == 'pending_payment') {
         return _buildStatusContainer(
+          c,
           'WAITING FOR CUSTOMER PAYMENT...',
-          Colors.teal,
+          c.teal,
         );
       } else {
         return Column(
@@ -1215,9 +1234,8 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: _isUploadingProof
-                    ? null
-                    : _pickAndUploadCompletionProof,
+                onPressed:
+                    _isUploadingProof ? null : _pickAndUploadCompletionProof,
                 icon: _isUploadingProof
                     ? const SizedBox(
                         width: 16,
@@ -1231,11 +1249,11 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                       : 'Upload Work Proof Photo',
                 ),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.teal,
-                  side: const BorderSide(color: Colors.teal),
+                  foregroundColor: c.teal,
+                  side: BorderSide(color: c.teal),
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(14),
                   ),
                 ),
               ),
@@ -1243,7 +1261,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
             const SizedBox(height: 10),
             _buildPrimaryButton(
               label: 'Request Payment',
-              color: Colors.teal,
+              color: c.teal,
               icon: Icons.payments_rounded,
               onPressed: _requestPayment,
             ),
@@ -1252,28 +1270,32 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
       }
     }
     if (status == 'completed') {
-      return _buildStatusContainer('JOB COMPLETED', Colors.green);
+      return _buildStatusContainer(c, 'JOB COMPLETED', c.primary);
     }
 
-    return _buildStatusContainer('JOB CLOSED', Colors.grey);
+    return _buildStatusContainer(c, 'JOB CLOSED', c.textMuted);
   }
 
-  Widget _buildStatusContainer(String text, MaterialColor color) {
+  Widget _buildStatusContainer(AgentColors c, String text, Color accent) {
     return Container(
       width: double.infinity,
-      height: 54,
+      height: 52,
       alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        color: color.shade50,
+        color: accent.withValues(alpha: c.isDark ? 0.14 : 0.08),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.shade200),
+        border: Border.all(color: accent.withValues(alpha: 0.35)),
       ),
       child: Text(
         text,
+        textAlign: TextAlign.center,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          fontWeight: FontWeight.bold,
-          color: color.shade800,
-          fontSize: 13,
+          fontWeight: FontWeight.w800,
+          color: accent,
+          fontSize: 12.5,
         ),
       ),
     );
@@ -1287,7 +1309,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
   }) {
     return SizedBox(
       width: double.infinity,
-      height: 54,
+      height: 52,
       child: ElevatedButton.icon(
         onPressed: _isLoading ? null : onPressed,
         icon: _isLoading
@@ -1302,7 +1324,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
             : Icon(icon, size: 20),
         label: Text(
           label,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
         ),
         style: ElevatedButton.styleFrom(
           backgroundColor: color,
@@ -1316,28 +1338,33 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     );
   }
 
-  Widget _buildSectionHeader(String title) {
+  Widget _buildSectionHeader(AgentColors c, String title) {
     return Text(
       title,
-      style: const TextStyle(
-        fontSize: 15,
-        fontWeight: FontWeight.w700,
-        color: Colors.black54,
+      style: TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w800,
+        color: c.textSecondary,
       ),
     );
   }
 
-  Widget _buildDetailRow(IconData icon, String label, String value) {
+  Widget _buildDetailRow(
+    AgentColors c,
+    IconData icon,
+    String label,
+    String value,
+  ) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: Colors.grey.shade100,
+            color: c.surfaceElevated,
             borderRadius: BorderRadius.circular(10),
           ),
-          child: Icon(icon, size: 20, color: Colors.black54),
+          child: Icon(icon, size: 20, color: c.textSecondary),
         ),
         const SizedBox(width: 14),
         Expanded(
@@ -1346,19 +1373,19 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
             children: [
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11,
-                  color: Colors.grey,
-                  fontWeight: FontWeight.w500,
+                  color: c.textMuted,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
               const SizedBox(height: 3),
               Text(
                 value,
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 14,
-                  color: Colors.black87,
+                  color: c.textPrimary,
                 ),
               ),
             ],
@@ -1368,10 +1395,6 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     );
   }
 }
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// SLIDER COMPLETE BUTTON
-// ═══════════════════════════════════════════════════════════════════════════════
 
 class _SliderCompleteButton extends StatefulWidget {
   final VoidCallback onSlideComplete;
@@ -1391,7 +1414,6 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
   double _dragPosition = 0;
   bool _isCompleted = false;
 
-  // Total track width minus thumb size
   static const double _thumbSize = 56;
   static const double _trackHeight = 60;
 
@@ -1432,13 +1454,13 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
     final threshold = (maxWidth - _thumbSize) * 0.85;
 
     if (_dragPosition >= threshold) {
+      HapticFeedback.mediumImpact();
       setState(() {
         _dragPosition = maxWidth - _thumbSize;
         _isCompleted = true;
       });
-      Future.delayed(const Duration(milliseconds: 300), () {
+      Future.delayed(const Duration(milliseconds: 260), () {
         widget.onSlideComplete();
-        // Reset after OTP dialog
         Future.delayed(const Duration(milliseconds: 500), () {
           if (mounted) {
             setState(() {
@@ -1449,7 +1471,6 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
         });
       });
     } else {
-      // Snap back
       setState(() => _dragPosition = 0);
       _shakeController.forward(from: 0);
     }
@@ -1457,8 +1478,8 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final primaryColor = theme.colorScheme.primary;
+    final c = AgentColors.of(context);
+    final primaryColor = c.primary;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1485,16 +1506,15 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
             width: double.infinity,
             decoration: BoxDecoration(
               color: Color.lerp(
-                primaryColor.withOpacity(0.15),
-                primaryColor.withOpacity(0.3),
+                primaryColor.withValues(alpha: 0.14),
+                primaryColor.withValues(alpha: 0.28),
                 progress,
               ),
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: primaryColor.withOpacity(0.3)),
+              border: Border.all(color: primaryColor.withValues(alpha: 0.35)),
             ),
             child: Stack(
               children: [
-                // Progress fill
                 Positioned.fill(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(15),
@@ -1503,15 +1523,13 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
                       child: Container(
                         width: _dragPosition + _thumbSize,
                         decoration: BoxDecoration(
-                          color: primaryColor.withOpacity(0.15),
+                          color: primaryColor.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(15),
                         ),
                       ),
                     ),
                   ),
                 ),
-
-                // Label
                 Center(
                   child: AnimatedOpacity(
                     opacity: 1 - progress,
@@ -1522,12 +1540,12 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
                         const SizedBox(width: _thumbSize),
                         Icon(
                           Icons.chevron_right_rounded,
-                          color: primaryColor.withOpacity(0.5),
+                          color: primaryColor.withValues(alpha: 0.5),
                           size: 18,
                         ),
                         Icon(
                           Icons.chevron_right_rounded,
-                          color: primaryColor.withOpacity(0.7),
+                          color: primaryColor.withValues(alpha: 0.7),
                           size: 18,
                         ),
                         Icon(
@@ -1540,7 +1558,7 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
                           widget.label,
                           style: TextStyle(
                             color: primaryColor,
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w800,
                             fontSize: 15,
                           ),
                         ),
@@ -1548,8 +1566,6 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
                     ),
                   ),
                 ),
-
-                // Draggable thumb
                 Positioned(
                   left: _dragPosition,
                   top: 0,
@@ -1563,15 +1579,8 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
                       height: _thumbSize,
                       margin: const EdgeInsets.all(2),
                       decoration: BoxDecoration(
-                        color: _isCompleted ? Colors.green : primaryColor,
+                        color: primaryColor,
                         borderRadius: BorderRadius.circular(14),
-                        boxShadow: [
-                          BoxShadow(
-                            color: primaryColor.withOpacity(0.4),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
                       ),
                       child: Icon(
                         _isCompleted
@@ -1591,7 +1600,6 @@ class _SliderCompleteButtonState extends State<_SliderCompleteButton>
     );
   }
 }
-
 
 class _QuoteDialog extends StatefulWidget {
   final double? existingPrice;
@@ -1628,20 +1636,25 @@ class _QuoteDialogState extends State<_QuoteDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AgentColors.of(context);
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: c.border),
+      ),
       title: Text(
         widget.existingPrice != null ? 'Update Your Quote' : 'Submit Quote',
-        style: const TextStyle(fontWeight: FontWeight.bold),
+        style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
       ),
       content: Form(
         key: _formKey,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Review the job and enter your price quote:',
-              style: TextStyle(color: Colors.grey),
+            Text(
+              'Review the job details and enter your price quote:',
+              style: TextStyle(color: c.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -1652,7 +1665,7 @@ class _QuoteDialogState extends State<_QuoteDialog> {
                 labelText: 'Amount (₹)',
                 prefixText: '₹ ',
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
               validator: (v) {
@@ -1672,7 +1685,7 @@ class _QuoteDialogState extends State<_QuoteDialog> {
                 labelText: 'Note for customer (optional)',
                 hintText: 'e.g. Includes inspection & basic spares',
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
             ),
@@ -1693,8 +1706,11 @@ class _QuoteDialogState extends State<_QuoteDialog> {
             }
           },
           style: ElevatedButton.styleFrom(
+            backgroundColor: c.primary,
+            foregroundColor: Colors.white,
+            elevation: 0,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
             ),
           ),
           child: Text(
@@ -1729,17 +1745,18 @@ class _OtpVerificationSheetState extends State<_OtpVerificationSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AgentColors.of(context);
     final defaultPinTheme = PinTheme(
-      width: 50,
-      height: 60,
-      textStyle: const TextStyle(
+      width: 48,
+      height: 58,
+      textStyle: TextStyle(
         fontSize: 22,
-        color: Colors.black87,
-        fontWeight: FontWeight.w600,
+        color: c.textPrimary,
+        fontWeight: FontWeight.w800,
       ),
       decoration: BoxDecoration(
-        color: Colors.grey.shade100,
-        border: Border.all(color: Colors.grey.shade300),
+        color: c.surfaceElevated,
+        border: Border.all(color: c.borderStrong),
         borderRadius: BorderRadius.circular(12),
       ),
     );
@@ -1747,7 +1764,7 @@ class _OtpVerificationSheetState extends State<_OtpVerificationSheet> {
     return Padding(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom + 32,
-        top: 32,
+        top: 24,
         left: 24,
         right: 24,
       ),
@@ -1757,21 +1774,21 @@ class _OtpVerificationSheetState extends State<_OtpVerificationSheet> {
         children: [
           Container(
             width: 40,
-            height: 5,
+            height: 4,
             decoration: BoxDecoration(
-              color: Colors.grey.shade300,
+              color: c.borderStrong,
               borderRadius: BorderRadius.circular(10),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 22),
           Text(
             widget.type == 'start'
                 ? 'Verify Start Code'
                 : 'Verify Completion Code',
-            style: const TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
+            style: TextStyle(
+              fontSize: 21,
+              fontWeight: FontWeight.w800,
+              color: c.textPrimary,
             ),
           ),
           const SizedBox(height: 8),
@@ -1780,15 +1797,15 @@ class _OtpVerificationSheetState extends State<_OtpVerificationSheet> {
                 ? 'Ask the customer for the 6-digit START code on their app.'
                 : 'Ask the customer for the final 6-digit END code to finish the job.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+            style: TextStyle(fontSize: 13.5, color: c.textSecondary),
           ),
-          const SizedBox(height: 32),
+          const SizedBox(height: 28),
           Pinput(
             controller: _pinController,
             length: 6,
             defaultPinTheme: defaultPinTheme,
             focusedPinTheme: defaultPinTheme.copyDecorationWith(
-              border: Border.all(color: Colors.green.shade600, width: 2),
+              border: Border.all(color: c.primary, width: 2),
             ),
             onChanged: (_) {
               if (_errorMessage != null) {
@@ -1809,25 +1826,19 @@ class _OtpVerificationSheetState extends State<_OtpVerificationSheet> {
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: Colors.redAccent.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: Colors.redAccent.withValues(alpha: 0.35),
-                ),
+                color: c.red.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.red.withValues(alpha: 0.35)),
               ),
               child: Row(
                 children: [
-                  const Icon(
-                    Icons.error_outline_rounded,
-                    color: Colors.redAccent,
-                    size: 18,
-                  ),
+                  Icon(Icons.error_outline_rounded, color: c.red, size: 18),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       _errorMessage!,
-                      style: const TextStyle(
-                        color: Colors.redAccent,
+                      style: TextStyle(
+                        color: c.red,
                         fontWeight: FontWeight.w600,
                         fontSize: 13,
                       ),

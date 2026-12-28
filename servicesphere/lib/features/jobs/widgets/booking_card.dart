@@ -1,15 +1,18 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:servicesphere/core/theme/app_theme.dart';
 import 'package:servicesphere/core/utils/otp_helper.dart';
 import 'package:servicesphere/features/booking/book_service_screen.dart';
 import 'package:servicesphere/features/chat/chat_screen.dart';
+import 'package:servicesphere/features/jobs/widgets/job_status_timeline.dart';
 import 'package:servicesphere/features/rating/rate_agent_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Shared booking card rendered in both [HomeScreen] and [MyBookingsScreen].
-/// Supports multi-quote bidding, double-OTP display, Razorpay/Cash checkout,
-/// after-work proof photos, and one-tap re-booking.
+/// Supports 5-step timeline, multi-quote comparison, one-tap copy double-OTP,
+/// Razorpay/Cash checkout, after-work proof photos, and one-tap re-booking.
 class BookingCard extends StatefulWidget {
   final Map<String, dynamic> data;
   final String jobId;
@@ -47,7 +50,26 @@ class _BookingCardState extends State<BookingCard> {
     }
   }
 
+  Future<void> _copyOtp(BuildContext context, String label, String otp) async {
+    await Clipboard.setData(ClipboardData(text: otp));
+    await HapticFeedback.lightImpact();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          content: Text('$label copied: $otp'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
   Future<void> _acceptLegacyQuote(BuildContext context) async {
+    await HapticFeedback.mediumImpact();
     try {
       final existingStartOtp = widget.data['startOtp']?.toString() ?? '';
       final existingEndOtp = widget.data['endOtp']?.toString() ?? '';
@@ -69,8 +91,9 @@ class _BookingCardState extends State<BookingCard> {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Quote Accepted! ✅'),
+            content: Text('Quote Accepted! Start Code is ready.'),
             backgroundColor: Colors.green,
+            behavior: SnackBarBehavior.floating,
           ),
         );
       }
@@ -114,6 +137,7 @@ class _BookingCardState extends State<BookingCard> {
     String quoteDocId,
     Map<String, dynamic> quoteData,
   ) async {
+    await HapticFeedback.mediumImpact();
     try {
       final jobRef = FirebaseFirestore.instance
           .collection('serviceRequests')
@@ -142,9 +166,10 @@ class _BookingCardState extends State<BookingCard> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Accepted quote from ${quoteData['agentName'] ?? 'Agent'}! ✅',
+              'Accepted quote from ${quoteData['agentName'] ?? 'Partner'}!',
             ),
             backgroundColor: Colors.green,
+            behavior: SnackBarBehavior.floating,
           ),
         );
       }
@@ -220,23 +245,29 @@ class _BookingCardState extends State<BookingCard> {
   }
 
   Future<void> _cancelJob(BuildContext context) async {
+    final c = ServiceSphereColors.of(context);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: c.border),
+        ),
         title: const Text('Cancel Request?'),
-        content:
-            const Text('Are you sure you want to cancel this job request?'),
+        content: const Text(
+          'Are you sure you want to cancel this job request?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('No'),
+            child: const Text('Keep Request'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
+            child: Text(
               'Yes, Cancel',
-              style: TextStyle(color: Colors.red),
+              style: TextStyle(color: c.red, fontWeight: FontWeight.w700),
             ),
           ),
         ],
@@ -290,7 +321,7 @@ class _BookingCardState extends State<BookingCard> {
         backgroundColor: Colors.transparent,
         child: InteractiveViewer(
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(18),
             child: Image.network(url),
           ),
         ),
@@ -300,14 +331,16 @@ class _BookingCardState extends State<BookingCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = ServiceSphereColors.of(context);
 
     final title = (widget.data['title'] ?? 'Service').toString();
+    final category = (widget.data['category'] ?? '').toString();
     final status = (widget.data['status'] ?? 'pending').toString();
     final paymentStatus = (widget.data['paymentStatus'] ?? 'pending').toString();
     final price = (widget.data['price'] ?? 0).toDouble();
+    final int quoteCount = (widget.data['quoteCount'] as num?)?.toInt() ?? 0;
     final Timestamp? timestamp = widget.data['createdAt'];
+    final Timestamp? scheduledTs = widget.data['scheduledTime'];
 
     final String? agentName = widget.data['agentName']?.toString();
     final String? agentPhone = widget.data['agentPhone']?.toString();
@@ -331,43 +364,49 @@ class _BookingCardState extends State<BookingCard> {
       });
     }
 
-    final String dateStr = timestamp != null
-        ? DateFormat('MMM d, h:mm a').format(timestamp.toDate())
-        : 'Just now';
-    final statusConfig = _getStatusConfig(status, paymentStatus);
+    final String dateStr = scheduledTs != null
+        ? 'Visit: ${DateFormat('MMM d, h:mm a').format(scheduledTs.toDate())}'
+        : (timestamp != null
+            ? DateFormat('MMM d, h:mm a').format(timestamp.toDate())
+            : 'Just now');
+    final statusConfig = _getStatusConfig(c, status, paymentStatus, quoteCount);
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: widget.isHighlighted
-            ? Border.all(color: theme.colorScheme.primary, width: 2)
-            : null,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        color: c.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: widget.isHighlighted ? c.primary : c.border,
+          width: widget.isHighlighted ? 2 : 1,
+        ),
+        boxShadow: c.isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
       ),
       child: Column(
         children: [
           // ── MAIN ROW ───────────────────────────────────────────────────
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
                   padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.primary.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                    color: statusConfig.color.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
                   ),
                   child: Icon(
-                    Icons.work_outline_rounded,
-                    color: theme.colorScheme.primary,
+                    Icons.home_repair_service_rounded,
+                    color: statusConfig.color,
                     size: 22,
                   ),
                 ),
@@ -376,16 +415,29 @@ class _BookingCardState extends State<BookingCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (category.isNotEmpty) ...[
+                        Text(
+                          category.toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                            color: c.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                      ],
                       Text(
                         title,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15.5,
+                          color: c.textPrimary,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 4),
                       Text(
                         preferredAgentName != null &&
                                 preferredAgentName.isNotEmpty &&
@@ -393,7 +445,11 @@ class _BookingCardState extends State<BookingCard> {
                                     status == 'pending_quote')
                             ? '$dateStr • For $preferredAgentName'
                             : dateStr,
-                        style: TextStyle(color: Colors.grey[500], fontSize: 12),
+                        style: TextStyle(
+                          color: c.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -407,44 +463,52 @@ class _BookingCardState extends State<BookingCard> {
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 4,
+                        vertical: 5,
                       ),
                       decoration: BoxDecoration(
-                        color: statusConfig.color.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(20),
+                        color: statusConfig.color.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: statusConfig.color.withValues(alpha: 0.28),
+                        ),
                       ),
                       child: Text(
                         statusConfig.label,
                         style: TextStyle(
                           color: statusConfig.color,
                           fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.3,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     if (status == 'pending_approval')
                       Text(
-                        '₹ ${price.toStringAsFixed(0)}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                          color: Colors.purple,
+                        '₹${price.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          color: c.indigo,
                         ),
                       )
                     else if (price > 0)
                       Text(
-                        '₹ ${price.toStringAsFixed(0)}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
+                        '₹${price.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          color: c.textPrimary,
                         ),
                       )
                     else
                       Text(
                         'Awaiting quote',
-                        style: TextStyle(fontSize: 11, color: Colors.grey[400]),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: c.textMuted,
+                        ),
                       ),
                   ],
                 ),
@@ -452,34 +516,57 @@ class _BookingCardState extends State<BookingCard> {
             ),
           ),
 
+          // ── VISUAL 5-STAGE LIFECYCLE TIMELINE ──────────────────────────
+          JobStatusTimeline(
+            status: status,
+            paymentStatus: paymentStatus,
+            hasQuotes: quoteCount > 0 || status == 'pending_approval',
+          ),
+
           // ── DYNAMIC STATES ─────────────────────────────────────────────
           if (status == 'pending' || status == 'pending_quote') ...[
-            _buildMultiQuotesSection(context, isDark),
-            _buildCancelSection(context),
+            _buildMultiQuotesSection(context, c),
+            _buildCancelSection(context, c),
           ],
           if (status == 'pending_approval')
-            _buildLegacyQuoteSection(context, price),
+            _buildLegacyQuoteSection(context, c, price),
 
           if (status == 'accepted')
             hasStartOtp
-                ? _buildOtpSection('Start Code', startOtp, Colors.blue)
+                ? _buildOtpSection(
+                    context,
+                    c,
+                    label: 'Start Code',
+                    otp: startOtp,
+                    guardrail: 'Share ONLY after partner arrives at your door',
+                    color: c.accentBlue,
+                  )
                 : _buildOtpLoadingSection(
+                    c,
                     'Generating Start Code...',
-                    Colors.blue,
+                    c.accentBlue,
                   ),
 
           if (completionImageUrl != null && completionImageUrl.isNotEmpty)
-            _buildCompletionPhotoSection(context, completionImageUrl, isDark),
+            _buildCompletionPhotoSection(context, c, completionImageUrl),
 
           if (status == 'in_progress' && paymentStatus == 'pending_payment')
-            _buildPaymentSection(price),
+            _buildPaymentSection(c, price),
 
           if (status == 'in_progress' && paymentStatus == 'paid')
             hasEndOtp
-                ? _buildOtpSection('Completion Code', endOtp, Colors.green)
+                ? _buildOtpSection(
+                    context,
+                    c,
+                    label: 'Completion Code',
+                    otp: endOtp,
+                    guardrail: 'Share ONLY after inspecting completed work',
+                    color: c.emerald,
+                  )
                 : _buildOtpLoadingSection(
+                    c,
                     'Generating Completion Code...',
-                    Colors.green,
+                    c.emerald,
                   ),
 
           // ── AGENT INFO SECTION ─────────────────────────────────────────
@@ -489,6 +576,7 @@ class _BookingCardState extends State<BookingCard> {
               agentName != null)
             _buildAgentSection(
               context,
+              c,
               agentName: agentName,
               agentPhone: agentPhone,
               agentId: agentId,
@@ -500,7 +588,7 @@ class _BookingCardState extends State<BookingCard> {
           if (widget.showBookAgain &&
               (status == 'completed' || status == 'cancelled'))
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               child: SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -508,11 +596,11 @@ class _BookingCardState extends State<BookingCard> {
                   icon: const Icon(Icons.replay_rounded, size: 17),
                   label: const Text(
                     'Book Again',
-                    style: TextStyle(fontWeight: FontWeight.bold),
+                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   style: OutlinedButton.styleFrom(
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                   ),
                 ),
@@ -523,7 +611,10 @@ class _BookingCardState extends State<BookingCard> {
     );
   }
 
-  Widget _buildMultiQuotesSection(BuildContext context, bool isDark) {
+  Widget _buildMultiQuotesSection(
+    BuildContext context,
+    ServiceSphereColors c,
+  ) {
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('serviceRequests')
@@ -547,10 +638,10 @@ class _BookingCardState extends State<BookingCard> {
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: Colors.purple.withValues(alpha: isDark ? 0.14 : 0.05),
-            borderRadius: BorderRadius.circular(14),
+            color: c.indigo.withValues(alpha: c.isDark ? 0.14 : 0.06),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: Colors.purple.withValues(alpha: 0.2),
+              color: c.indigo.withValues(alpha: 0.25),
             ),
           ),
           child: Column(
@@ -558,69 +649,113 @@ class _BookingCardState extends State<BookingCard> {
             children: [
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.local_offer_rounded,
                     size: 16,
-                    color: Colors.purple,
+                    color: c.indigo,
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'Agent Quotes (${quoteDocs.length})',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
+                    'Live Partner Quotes (${quoteDocs.length})',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
                       fontSize: 13,
-                      color: Colors.purple,
+                      color: c.indigo,
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 10),
-              ...quoteDocs.map((qDoc) {
+              ...quoteDocs.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final qDoc = entry.value;
                 final qData = qDoc.data() as Map<String, dynamic>;
-                final qName = (qData['agentName'] ?? 'Agent').toString();
+                final qName = (qData['agentName'] ?? 'Partner').toString();
                 final qPrice = (qData['price'] ?? 0).toDouble();
                 final qRating = (qData['agentRating'] as num?)?.toDouble();
                 final qNote = (qData['note'] ?? '').toString().trim();
+                final bool isLowest = idx == 0 && quoteDocs.length > 1;
+                final bool isTopRated = qRating != null && qRating >= 4.5;
 
                 return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
+                  margin: EdgeInsets.only(
+                    bottom: idx == quoteDocs.length - 1 ? 0 : 10,
+                  ),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
-                    borderRadius: BorderRadius.circular(12),
+                    color: c.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isLowest
+                          ? c.emerald.withValues(alpha: 0.45)
+                          : c.border,
+                    ),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (isLowest || isTopRated) ...[
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (isLowest)
+                              _QuoteTag(
+                                label: 'LOWEST PRICE',
+                                color: c.emerald,
+                              ),
+                            if (isTopRated)
+                              _QuoteTag(
+                                label: 'TOP RATED',
+                                color: c.amber,
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                       Row(
                         children: [
+                          CircleAvatar(
+                            radius: 15,
+                            backgroundColor: c.indigo.withValues(alpha: 0.14),
+                            child: Text(
+                              qName.isNotEmpty ? qName[0].toUpperCase() : 'P',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: c.indigo,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
                                   qName,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
                                     fontSize: 14,
+                                    color: c.textPrimary,
                                   ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 Row(
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.star_rounded,
                                       size: 13,
-                                      color: Colors.amber,
+                                      color: c.amber,
                                     ),
-                                    const SizedBox(width: 2),
+                                    const SizedBox(width: 3),
                                     Text(
                                       qRating != null && qRating > 0
                                           ? qRating.toStringAsFixed(1)
-                                          : 'New',
+                                          : 'New partner',
                                       style: TextStyle(
-                                        fontSize: 11,
-                                        color: Colors.grey[500],
+                                        fontSize: 11.5,
+                                        color: c.textSecondary,
                                       ),
                                     ),
                                   ],
@@ -630,25 +765,36 @@ class _BookingCardState extends State<BookingCard> {
                           ),
                           Text(
                             '₹${qPrice.toStringAsFixed(0)}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w800,
-                              fontSize: 16,
-                              color: Colors.purple,
+                              fontSize: 17,
+                              color: c.textPrimary,
                             ),
                           ),
                         ],
                       ),
                       if (qNote.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          qNote,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[500],
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.surfaceElevated,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            qNote,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: c.textSecondary,
+                            ),
                           ),
                         ),
                       ],
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       Row(
                         children: [
                           Expanded(
@@ -656,20 +802,26 @@ class _BookingCardState extends State<BookingCard> {
                               onPressed: () =>
                                   _declineMultiQuote(context, qDoc.id),
                               style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.red,
-                                side: const BorderSide(color: Colors.red),
+                                foregroundColor: c.red,
+                                side: BorderSide(
+                                  color: c.red.withValues(alpha: 0.45),
+                                ),
                                 padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
+                                  vertical: 10,
                                 ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(11),
                                 ),
                               ),
-                              child: const Text('Decline'),
+                              child: const Text(
+                                'Decline',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           Expanded(
+                            flex: 2,
                             child: ElevatedButton(
                               onPressed: () => _acceptMultiQuote(
                                 context,
@@ -677,17 +829,20 @@ class _BookingCardState extends State<BookingCard> {
                                 qData,
                               ),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.green,
+                                backgroundColor: c.emerald,
                                 foregroundColor: Colors.white,
                                 elevation: 0,
                                 padding: const EdgeInsets.symmetric(
-                                  vertical: 8,
+                                  vertical: 10,
                                 ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(11),
                                 ),
                               ),
-                              child: const Text('Accept'),
+                              child: const Text(
+                                'Accept & Book',
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
                             ),
                           ),
                         ],
@@ -705,8 +860,8 @@ class _BookingCardState extends State<BookingCard> {
 
   Widget _buildCompletionPhotoSection(
     BuildContext context,
+    ServiceSphereColors c,
     String imageUrl,
-    bool isDark,
   ) {
     return GestureDetector(
       onTap: () => _viewFullscreenImage(context, imageUrl),
@@ -714,12 +869,10 @@ class _BookingCardState extends State<BookingCard> {
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
         padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
-          color: isDark
-              ? Colors.white.withValues(alpha: 0.05)
-              : Colors.grey.shade50,
+          color: c.surfaceElevated,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: Colors.teal.withValues(alpha: 0.25),
+            color: c.teal.withValues(alpha: 0.35),
           ),
         ),
         child: Row(
@@ -738,41 +891,41 @@ class _BookingCardState extends State<BookingCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Work Completion Proof',
                     style: TextStyle(
-                      fontWeight: FontWeight.bold,
+                      fontWeight: FontWeight.w700,
                       fontSize: 13,
-                      color: Colors.teal,
+                      color: c.teal,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Tap to inspect photo uploaded by agent',
-                    style: TextStyle(fontSize: 11, color: Colors.grey[500]),
+                    'Tap to inspect photo uploaded by partner',
+                    style: TextStyle(fontSize: 11.5, color: c.textSecondary),
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.open_in_full_rounded, size: 16, color: Colors.teal),
+            Icon(Icons.open_in_full_rounded, size: 16, color: c.teal),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildCancelSection(BuildContext context) {
+  Widget _buildCancelSection(BuildContext context, ServiceSphereColors c) {
     return Column(
       children: [
-        Divider(height: 1, color: Colors.grey.withValues(alpha: 0.15)),
+        Divider(height: 1, color: c.border),
         TextButton.icon(
           onPressed: () => _cancelJob(context),
-          icon: const Icon(Icons.close_rounded, size: 16, color: Colors.red),
-          label: const Text(
+          icon: Icon(Icons.close_rounded, size: 16, color: c.red),
+          label: Text(
             'Cancel Request',
             style: TextStyle(
-              color: Colors.red,
-              fontWeight: FontWeight.w600,
+              color: c.red,
+              fontWeight: FontWeight.w700,
               fontSize: 13,
             ),
           ),
@@ -781,8 +934,8 @@ class _BookingCardState extends State<BookingCard> {
             minimumSize: const Size(double.infinity, 0),
             shape: const RoundedRectangleBorder(
               borderRadius: BorderRadius.only(
-                bottomLeft: Radius.circular(18),
-                bottomRight: Radius.circular(18),
+                bottomLeft: Radius.circular(20),
+                bottomRight: Radius.circular(20),
               ),
             ),
           ),
@@ -791,32 +944,32 @@ class _BookingCardState extends State<BookingCard> {
     );
   }
 
-  Widget _buildLegacyQuoteSection(BuildContext context, double price) {
+  Widget _buildLegacyQuoteSection(
+    BuildContext context,
+    ServiceSphereColors c,
+    double price,
+  ) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.purple.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.purple.withValues(alpha: 0.15)),
+        color: c.indigo.withValues(alpha: c.isDark ? 0.14 : 0.06),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.indigo.withValues(alpha: 0.25)),
       ),
       child: Column(
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(
-                Icons.local_offer_rounded,
-                size: 16,
-                color: Colors.purple,
-              ),
+              Icon(Icons.local_offer_rounded, size: 16, color: c.indigo),
               const SizedBox(width: 6),
               Text(
-                'Agent quoted: ₹${price.toStringAsFixed(0)}',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
+                'Partner quoted: ₹${price.toStringAsFixed(0)}',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
                   fontSize: 15,
-                  color: Colors.purple,
+                  color: c.indigo,
                 ),
               ),
             ],
@@ -828,10 +981,10 @@ class _BookingCardState extends State<BookingCard> {
                 child: OutlinedButton(
                   onPressed: () => _rejectLegacyQuote(context),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red,
-                    side: const BorderSide(color: Colors.red),
+                    foregroundColor: c.red,
+                    side: BorderSide(color: c.red.withValues(alpha: 0.45)),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(11),
                     ),
                   ),
                   child: const Text('Decline'),
@@ -842,11 +995,11 @@ class _BookingCardState extends State<BookingCard> {
                 child: ElevatedButton(
                   onPressed: () => _acceptLegacyQuote(context),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
+                    backgroundColor: c.emerald,
                     foregroundColor: Colors.white,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(11),
                     ),
                   ),
                   child: const Text('Accept'),
@@ -859,14 +1012,18 @@ class _BookingCardState extends State<BookingCard> {
     );
   }
 
-  Widget _buildOtpLoadingSection(String message, MaterialColor color) {
+  Widget _buildOtpLoadingSection(
+    ServiceSphereColors c,
+    String message,
+    Color accent,
+  ) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
       decoration: BoxDecoration(
-        color: color.shade50,
+        color: accent.withValues(alpha: c.isDark ? 0.14 : 0.08),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.shade200, width: 1.5),
+        border: Border.all(color: accent.withValues(alpha: 0.35), width: 1.4),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -876,15 +1033,15 @@ class _BookingCardState extends State<BookingCard> {
             height: 16,
             child: CircularProgressIndicator(
               strokeWidth: 2,
-              color: color.shade700,
+              color: accent,
             ),
           ),
           const SizedBox(width: 10),
           Text(
             message,
             style: TextStyle(
-              color: color.shade800,
-              fontWeight: FontWeight.w600,
+              color: accent,
+              fontWeight: FontWeight.w700,
               fontSize: 13,
             ),
           ),
@@ -893,61 +1050,96 @@ class _BookingCardState extends State<BookingCard> {
     );
   }
 
-  Widget _buildOtpSection(String label, String otp, MaterialColor color) {
+  Widget _buildOtpSection(
+    BuildContext context,
+    ServiceSphereColors c, {
+    required String label,
+    required String otp,
+    required String guardrail,
+    required Color color,
+  }) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+      padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
       decoration: BoxDecoration(
-        color: color.shade50,
+        color: color.withValues(alpha: c.isDark ? 0.14 : 0.07),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.shade200, width: 2),
+        border: Border.all(color: color.withValues(alpha: 0.38), width: 1.5),
       ),
       child: Column(
         children: [
-          Text(
-            'Show this to your agent',
-            style: TextStyle(
-              color: color.shade700,
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
+          Row(
+            children: [
+              Icon(Icons.verified_user_outlined, size: 15, color: color),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label.toUpperCase(),
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              ),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => _copyOtp(context, label, otp),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.copy_rounded, size: 14, color: color),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Copy',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: color,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: color.withValues(alpha: 0.3)),
+            ),
+            child: Center(
+              child: Text(
+                otp,
+                style: TextStyle(
+                  color: c.textPrimary,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 24,
+                  letterSpacing: 6,
+                  fontFamily: 'monospace',
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  '$label: ',
-                  style: TextStyle(
-                    color: color.shade900,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 16,
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: color.shade300),
-                  ),
-                  child: Text(
-                    otp,
-                    style: TextStyle(
-                      color: color.shade800,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 22,
-                      letterSpacing: 4,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ),
-              ],
+          Text(
+            guardrail,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: c.textSecondary,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],
@@ -955,7 +1147,7 @@ class _BookingCardState extends State<BookingCard> {
     );
   }
 
-  Widget _buildPaymentSection(double price) {
+  Widget _buildPaymentSection(ServiceSphereColors c, double price) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       width: double.infinity,
@@ -966,7 +1158,10 @@ class _BookingCardState extends State<BookingCard> {
             child: ElevatedButton.icon(
               onPressed: widget.isProcessingPayment
                   ? null
-                  : () => widget.onPayOnline(price),
+                  : () {
+                      HapticFeedback.mediumImpact();
+                      widget.onPayOnline(price);
+                    },
               icon: widget.isProcessingPayment
                   ? const SizedBox(
                       width: 20,
@@ -980,13 +1175,14 @@ class _BookingCardState extends State<BookingCard> {
               label: Text(
                 'Pay ₹${price.toStringAsFixed(0)} Online',
                 style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15.5,
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.teal,
+                backgroundColor: c.teal,
                 foregroundColor: Colors.white,
+                elevation: 0,
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
@@ -999,6 +1195,7 @@ class _BookingCardState extends State<BookingCard> {
             width: double.infinity,
             child: OutlinedButton.icon(
               onPressed: () async {
+                await HapticFeedback.mediumImpact();
                 await FirebaseFirestore.instance
                     .collection('serviceRequests')
                     .doc(widget.jobId)
@@ -1010,11 +1207,11 @@ class _BookingCardState extends State<BookingCard> {
               icon: const Icon(Icons.payments_rounded, size: 18),
               label: const Text(
                 'Pay with Cash',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
               ),
               style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.teal.shade700,
-                side: BorderSide(color: Colors.teal.shade700, width: 1.5),
+                foregroundColor: c.teal,
+                side: BorderSide(color: c.teal, width: 1.5),
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
@@ -1028,7 +1225,8 @@ class _BookingCardState extends State<BookingCard> {
   }
 
   Widget _buildAgentSection(
-    BuildContext context, {
+    BuildContext context,
+    ServiceSphereColors c, {
     required String agentName,
     required String? agentPhone,
     required String? agentId,
@@ -1039,21 +1237,19 @@ class _BookingCardState extends State<BookingCard> {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: Colors.grey.withValues(alpha: 0.12)),
-        ),
+        border: Border(top: BorderSide(color: c.border)),
       ),
       child: Row(
         children: [
           CircleAvatar(
-            radius: 16,
-            backgroundColor: Colors.grey[200],
+            radius: 18,
+            backgroundColor: c.primary.withValues(alpha: 0.14),
             child: Text(
               agentName.isNotEmpty ? agentName[0].toUpperCase() : 'A',
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: Colors.black54,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: c.primary,
               ),
             ),
           ),
@@ -1064,26 +1260,23 @@ class _BookingCardState extends State<BookingCard> {
               children: [
                 Text(
                   agentName,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    color: c.textPrimary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
                 Row(
                   children: [
-                    const Icon(
-                      Icons.star_rounded,
-                      size: 12,
-                      color: Colors.amber,
-                    ),
-                    const SizedBox(width: 2),
+                    Icon(Icons.star_rounded, size: 13, color: c.amber),
+                    const SizedBox(width: 3),
                     Text(
-                      agentRating != null
+                      agentRating != null && agentRating > 0
                           ? agentRating.toStringAsFixed(1)
                           : 'New',
-                      style: TextStyle(fontSize: 11, color: Colors.grey[600]),
+                      style: TextStyle(fontSize: 11.5, color: c.textSecondary),
                     ),
                   ],
                 ),
@@ -1093,13 +1286,15 @@ class _BookingCardState extends State<BookingCard> {
           if (status == 'accepted' || status == 'in_progress') ...[
             _AgentActionButton(
               icon: Icons.phone_rounded,
-              color: Colors.green,
+              color: c.emerald,
+              tooltip: 'Call partner',
               onTap: () => _callAgent(context, agentPhone),
             ),
             const SizedBox(width: 8),
             _AgentActionButton(
               icon: Icons.chat_bubble_rounded,
-              color: Colors.blue,
+              color: c.accentBlue,
+              tooltip: 'Open chat',
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
@@ -1123,11 +1318,7 @@ class _BookingCardState extends State<BookingCard> {
                   ),
                 ),
               ),
-              icon: const Icon(
-                Icons.star_outline_rounded,
-                size: 16,
-                color: Colors.amber,
-              ),
+              icon: Icon(Icons.star_outline_rounded, size: 16, color: c.amber),
               label: const Text('Rate'),
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1135,12 +1326,19 @@ class _BookingCardState extends State<BookingCard> {
               ),
             ),
           if (status == 'completed' && isRated)
-            Text(
-              'Rated ⭐',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.grey[400],
-                fontStyle: FontStyle.italic,
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: c.amber.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                'Rated ★',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: c.amber,
+                ),
               ),
             ),
         ],
@@ -1149,28 +1347,61 @@ class _BookingCardState extends State<BookingCard> {
   }
 }
 
+class _QuoteTag extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _QuoteTag({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 9.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.5,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
 class _AgentActionButton extends StatelessWidget {
   final IconData icon;
   final Color color;
+  final String tooltip;
   final VoidCallback onTap;
 
   const _AgentActionButton({
     required this.icon,
     required this.color,
+    required this.tooltip,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(10),
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(11),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(11),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(9),
+            child: Icon(icon, color: color, size: 18),
+          ),
         ),
-        child: Icon(icon, color: color, size: 18),
       ),
     );
   }
@@ -1182,33 +1413,35 @@ class _StatusConfig {
   const _StatusConfig({required this.color, required this.label});
 }
 
-_StatusConfig _getStatusConfig(String status, String paymentStatus) {
+_StatusConfig _getStatusConfig(
+  ServiceSphereColors c,
+  String status,
+  String paymentStatus,
+  int quoteCount,
+) {
   switch (status) {
     case 'accepted':
-      return const _StatusConfig(color: Colors.blue, label: 'AGENT ARRIVING');
+      return _StatusConfig(color: c.accentBlue, label: 'AGENT ARRIVING');
     case 'in_progress':
       if (paymentStatus == 'pending_payment') {
-        return const _StatusConfig(
-          color: Colors.teal,
-          label: 'PAYMENT REQUIRED',
-        );
+        return _StatusConfig(color: c.teal, label: 'PAYMENT REQUIRED');
       } else if (paymentStatus == 'paid') {
-        return const _StatusConfig(
-          color: Colors.green,
-          label: 'PAYMENT VERIFIED',
+        return _StatusConfig(color: c.emerald, label: 'PAYMENT VERIFIED');
+      }
+      return _StatusConfig(color: c.amber, label: 'WORK IN PROGRESS');
+    case 'completed':
+      return _StatusConfig(color: c.emerald, label: 'COMPLETED');
+    case 'pending_approval':
+      return _StatusConfig(color: c.indigo, label: 'QUOTE RECEIVED');
+    case 'cancelled':
+      return _StatusConfig(color: c.red, label: 'CANCELLED');
+    default:
+      if (quoteCount > 0) {
+        return _StatusConfig(
+          color: c.indigo,
+          label: '$quoteCount ${quoteCount == 1 ? 'QUOTE' : 'QUOTES'} IN',
         );
       }
-      return const _StatusConfig(
-        color: Colors.orange,
-        label: 'WORK IN PROGRESS',
-      );
-    case 'completed':
-      return const _StatusConfig(color: Colors.green, label: 'COMPLETED');
-    case 'pending_approval':
-      return const _StatusConfig(color: Colors.purple, label: 'QUOTE RECEIVED');
-    case 'cancelled':
-      return const _StatusConfig(color: Colors.red, label: 'CANCELLED');
-    default:
-      return const _StatusConfig(color: Colors.grey, label: 'PENDING');
+      return _StatusConfig(color: c.textSecondary, label: 'PENDING');
   }
 }

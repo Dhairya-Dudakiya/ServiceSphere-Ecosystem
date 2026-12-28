@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../../dashboard/screens/admin_dashboard_screen.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:servicespherehq/core/theme/app_theme.dart';
+import 'package:servicespherehq/features/dashboard/screens/admin_dashboard_screen.dart';
 
 class AdminSignupScreen extends StatefulWidget {
   const AdminSignupScreen({super.key});
@@ -17,20 +18,28 @@ class _AdminSignupScreenState extends State<AdminSignupScreen> {
   bool _isLoading = false;
   bool _isObscure = true;
 
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
   Future<void> _signup() async {
+    final c = AdminColors.of(context);
     if (_nameController.text.isEmpty ||
         _emailController.text.isEmpty ||
         _passwordController.text.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text("Please fill all fields")));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please fill all fields')),
+      );
       return;
     }
 
     setState(() => _isLoading = true);
 
     try {
-      // 1. Create User in Firebase Auth
       final userCredential = await FirebaseAuth.instance
           .createUserWithEmailAndPassword(
             email: _emailController.text.trim(),
@@ -38,24 +47,20 @@ class _AdminSignupScreenState extends State<AdminSignupScreen> {
           );
 
       final user = userCredential.user;
-      if (user == null) throw Exception("Signup failed");
+      if (user == null) throw Exception('Signup failed');
 
-      // 2. Create Admin Document in Firestore
-      // IMPORTANT: We set role: 'admin' automatically here.
-      // In production, consider verifying new admins manually or using a specific email domain.
       await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
         'uid': user.uid,
         'displayName': _nameController.text.trim(),
         'email': _emailController.text.trim(),
-        'role': 'admin', // Grants access to Admin Panel
+        'role': 'admin',
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      // 3. Navigate to Dashboard
       if (mounted) {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(builder: (context) => const AdminDashboardScreen()),
+          MaterialPageRoute(builder: (_) => const AdminDashboardScreen()),
         );
       }
     } catch (e) {
@@ -63,9 +68,9 @@ class _AdminSignupScreenState extends State<AdminSignupScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              "Error: ${e.toString().replaceAll('Exception:', '').trim()}",
+              'Error: ${e.toString().replaceAll('Exception:', '').trim()}',
             ),
-            backgroundColor: Colors.red,
+            backgroundColor: c.red,
             behavior: SnackBarBehavior.floating,
           ),
         );
@@ -77,143 +82,130 @@ class _AdminSignupScreenState extends State<AdminSignupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AdminColors.of(context);
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F7FC), // Admin Grey Background
+      backgroundColor: c.bg,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Container(
             width: double.infinity,
-            constraints: const BoxConstraints(maxWidth: 400),
-            padding: const EdgeInsets.all(40),
+            constraints: const BoxConstraints(maxWidth: 420),
+            padding: const EdgeInsets.all(32),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 20,
-                  offset: const Offset(0, 5),
-                ),
-              ],
+              color: c.surface,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: c.border),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Logo
-                const Icon(
-                  Icons.person_add_alt_1,
-                  size: 60,
-                  color: Color(0xFF1E88E5),
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: c.indigo.withValues(alpha: 0.4)),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.asset(
+                        'lib/assets/images/logo.png',
+                        width: 68,
+                        height: 68,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 16),
-
-                const Text(
-                  "Create Admin Account",
+                const SizedBox(height: 18),
+                Text(
+                  'Create Admin Account',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF111827),
+                    fontSize: 23,
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 8),
-                const Text(
-                  "Register new administrator for HQ",
+                const SizedBox(height: 4),
+                Text(
+                  'Register administrator for ServiceSphere HQ',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF6B7280)),
+                  style: TextStyle(color: c.textSecondary, fontSize: 13),
                 ),
-                const SizedBox(height: 32),
-
-                // Name
+                const SizedBox(height: 26),
                 TextField(
                   controller: _nameController,
-                  decoration: InputDecoration(
-                    labelText: "Full Name",
-                    prefixIcon: const Icon(Icons.person_outline),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
+                  style: TextStyle(color: c.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Full Name',
+                    prefixIcon: Icon(Icons.person_outline_rounded, size: 20),
                   ),
                 ),
-                const SizedBox(height: 16),
-
-                // Email
+                const SizedBox(height: 14),
                 TextField(
                   controller: _emailController,
-                  decoration: InputDecoration(
-                    labelText: "Email Address",
-                    prefixIcon: const Icon(Icons.email_outlined),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
+                  keyboardType: TextInputType.emailAddress,
+                  style: TextStyle(color: c.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Email Address',
+                    prefixIcon: Icon(Icons.email_outlined, size: 20),
                   ),
                 ),
-                const SizedBox(height: 16),
-
-                // Password
+                const SizedBox(height: 14),
                 TextField(
                   controller: _passwordController,
                   obscureText: _isObscure,
+                  style: TextStyle(color: c.textPrimary),
                   decoration: InputDecoration(
-                    labelText: "Password",
-                    prefixIcon: const Icon(Icons.lock_outline),
+                    labelText: 'Password',
+                    prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
                     suffixIcon: IconButton(
                       icon: Icon(
-                        _isObscure ? Icons.visibility_off : Icons.visibility,
+                        _isObscure
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                        size: 20,
                       ),
-                      onPressed: () => setState(() => _isObscure = !_isObscure),
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
+                      onPressed: () =>
+                          setState(() => _isObscure = !_isObscure),
                     ),
                   ),
                 ),
                 const SizedBox(height: 24),
-
-                // Sign Up Button
                 SizedBox(
                   height: 50,
                   child: ElevatedButton(
                     onPressed: _isLoading ? null : _signup,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF1E88E5),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
                     child: _isLoading
                         ? const SizedBox(
-                            width: 20,
-                            height: 20,
+                            width: 22,
+                            height: 22,
                             child: CircularProgressIndicator(
                               color: Colors.white,
-                              strokeWidth: 2,
+                              strokeWidth: 2.5,
                             ),
                           )
-                        : const Text(
-                            "Create Account",
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
+                        : const Text('Create Account'),
                   ),
                 ),
-                const SizedBox(height: 24),
-
-                // Back to Login Link
+                const SizedBox(height: 18),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Text("Already have an account?"),
+                    Text(
+                      'Already have an account?',
+                      style: TextStyle(color: c.textSecondary, fontSize: 13.5),
+                    ),
                     TextButton(
-                      onPressed: () {
-                        Navigator.pop(context); // Go back to Login
-                      },
-                      child: const Text("Log In"),
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text(
+                        'Log In',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ],
                 ),

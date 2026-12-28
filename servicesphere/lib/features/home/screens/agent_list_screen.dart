@@ -1,12 +1,19 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:servicesphere/core/theme/app_theme.dart';
+import 'package:servicesphere/core/widgets/shimmer_box.dart';
 import 'package:servicesphere/features/booking/book_service_screen.dart';
 import 'package:servicesphere/features/home/models/service_category_model.dart';
 
 class AgentListScreen extends StatefulWidget {
   final String categoryName;
+  final bool showBackButton;
 
-  const AgentListScreen({super.key, this.categoryName = 'All'});
+  const AgentListScreen({
+    super.key,
+    this.categoryName = 'All',
+    this.showBackButton = true,
+  });
 
   @override
   State<AgentListScreen> createState() => _AgentListScreenState();
@@ -244,22 +251,21 @@ class _AgentListScreenState extends State<AgentListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF8F9FA);
-    final textColor = isDark ? Colors.white : Colors.black87;
+    final c = ServiceSphereColors.of(context);
 
     return Scaffold(
-      backgroundColor: bgColor,
+      backgroundColor: c.bg,
       appBar: AppBar(
+        automaticallyImplyLeading: widget.showBackButton,
         title: Text(
           _selectedCategory == 'All'
               ? 'Verified Experts'
               : '$_selectedCategory Experts',
-          style: TextStyle(fontWeight: FontWeight.bold, color: textColor),
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
         ),
         elevation: 0,
-        backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
-        foregroundColor: textColor,
+        backgroundColor: c.surface,
+        foregroundColor: c.textPrimary,
         centerTitle: true,
       ),
       body: Column(
@@ -303,8 +309,17 @@ class _AgentListScreenState extends State<AgentListScreen> {
                   .where('isVerified', isEqualTo: true)
                   .snapshots(),
               builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
+                if (snapshot.connectionState == ConnectionState.waiting &&
+                    !snapshot.hasData) {
+                  return ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: 4,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (_, __) => const SkeletonBox(
+                      height: 92,
+                      borderRadius: BorderRadius.all(Radius.circular(18)),
+                    ),
+                  );
                 }
 
                 if (snapshot.hasError) {
@@ -377,8 +392,7 @@ class AgentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = ServiceSphereColors.of(context);
     final String name =
         (agentData['name'] ?? agentData['displayName'] ?? 'Service Professional')
             .toString();
@@ -391,58 +405,48 @@ class AgentCard extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        color: c.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: c.border),
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
           child: Padding(
             padding: const EdgeInsets.all(16.0),
             child: Row(
               children: [
                 Container(
-                  width: 60,
-                  height: 60,
+                  width: 58,
+                  height: 58,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isDark ? Colors.white10 : Colors.grey.shade100,
-                    ),
+                    border: Border.all(color: c.border),
                     image: photoUrl.isNotEmpty
                         ? DecorationImage(
                             image: NetworkImage(photoUrl),
                             fit: BoxFit.cover,
                           )
                         : null,
-                    color: theme.colorScheme.primaryContainer.withValues(
-                      alpha: 0.3,
-                    ),
+                    color: c.primary.withValues(alpha: 0.14),
                   ),
                   child: photoUrl.isEmpty
                       ? Center(
                           child: Text(
                             name.isNotEmpty ? name[0].toUpperCase() : 'A',
                             style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                              color: theme.colorScheme.primary,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: c.primary,
                             ),
                           ),
                         )
                       : null,
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -453,55 +457,56 @@ class AgentCard extends StatelessWidget {
                             child: Text(
                               name,
                               style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.white : Colors.black87,
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w800,
+                                color: c.textPrimary,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           const SizedBox(width: 6),
-                          const Icon(
-                            Icons.verified,
+                          Icon(
+                            Icons.verified_rounded,
                             size: 16,
-                            color: Colors.blue,
+                            color: c.accentBlue,
                           ),
                           if (isOnline) ...[
                             const SizedBox(width: 6),
                             Container(
                               width: 8,
                               height: 8,
-                              decoration: const BoxDecoration(
-                                color: Colors.green,
+                              decoration: BoxDecoration(
+                                color: c.emerald,
                                 shape: BoxShape.circle,
                               ),
                             ),
                           ],
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 5),
                       Row(
                         children: [
-                          const Icon(
-                            Icons.star_rounded,
-                            size: 16,
-                            color: Colors.amber,
-                          ),
+                          Icon(Icons.star_rounded, size: 15, color: c.amber),
                           const SizedBox(width: 4),
                           Text(
                             rating.toStringAsFixed(1),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                              color: c.textPrimary,
                             ),
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            '• $category • $totalJobs jobs',
-                            style: TextStyle(
-                              color: Colors.grey[500],
-                              fontSize: 12,
+                          Flexible(
+                            child: Text(
+                              '• $category • $totalJobs jobs',
+                              style: TextStyle(
+                                color: c.textSecondary,
+                                fontSize: 12,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ],
@@ -509,10 +514,7 @@ class AgentCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: Colors.grey[400],
-                ),
+                Icon(Icons.chevron_right_rounded, color: c.textMuted),
               ],
             ),
           ),

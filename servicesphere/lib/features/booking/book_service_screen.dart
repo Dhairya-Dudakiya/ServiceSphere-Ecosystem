@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -8,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:servicesphere/core/theme/app_theme.dart';
 import 'package:servicesphere/core/utils/otp_helper.dart';
 import 'package:servicesphere/features/booking/location_picker_screen.dart';
 
@@ -38,25 +40,18 @@ class BookServiceScreen extends StatefulWidget {
 class _BookServiceScreenState extends State<BookServiceScreen> {
   final _formKey = GlobalKey<FormState>();
 
-  // Text Controllers
   final _titleController = TextEditingController();
   final _descController = TextEditingController();
   final _addressController = TextEditingController();
   final _phoneController = TextEditingController();
 
-  // Scheduling
   DateTime? _selectedDate;
   TimeOfDay? _selectedTime;
-
-  // Location
   GeoPoint? _selectedGeoPoint;
-
-  // Image
+  String? _selectedAddressId;
   XFile? _selectedImage;
 
   bool _isLoading = false;
-
-  // ─── LIFECYCLE ─────────────────────────────────────────────────────────────
 
   @override
   void initState() {
@@ -72,6 +67,32 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     }
     if (widget.initialPhone != null) {
       _phoneController.text = widget.initialPhone!;
+    } else {
+      _prefillUserPhone();
+    }
+  }
+
+  Future<void> _prefillUserPhone() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    String? candidate = user.phoneNumber;
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final data = doc.data();
+      if (data != null) {
+        final stored = (data['phone'] ?? data['phoneNumber'] ?? '').toString();
+        if (stored.trim().isNotEmpty) {
+          candidate = stored;
+        }
+      }
+    } catch (_) {}
+    if (!mounted || _phoneController.text.isNotEmpty) return;
+    final digits = (candidate ?? '').replaceAll(RegExp(r'\D'), '');
+    if (digits.length >= 10) {
+      _phoneController.text = digits.substring(digits.length - 10);
     }
   }
 
@@ -83,8 +104,6 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     _phoneController.dispose();
     super.dispose();
   }
-
-  // ─── CATEGORY HINTS ────────────────────────────────────────────────────────
 
   Map<String, String> _getCategoryHints() {
     final category = widget.categoryName.toLowerCase();
@@ -152,15 +171,13 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     };
   }
 
-  // ─── PICK IMAGE ────────────────────────────────────────────────────────────
-
   Future<void> _pickImage() async {
     final ImagePicker picker = ImagePicker();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = ServiceSphereColors.of(context);
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? const Color(0xFF2A2A2A) : Colors.white,
+      backgroundColor: c.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -173,14 +190,15 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                 leading: Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).primaryColor.withOpacity(0.1),
+                    color: c.primary.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(Icons.camera_alt_rounded,
-                      color: Theme.of(context).primaryColor),
+                  child: Icon(Icons.camera_alt_rounded, color: c.primary),
                 ),
-                title: const Text('Take a Picture',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text(
+                  'Take a Picture',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
                 onTap: () async {
                   Navigator.pop(ctx);
                   final XFile? image =
@@ -193,14 +211,15 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                 leading: Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).primaryColor.withOpacity(0.1),
+                    color: c.primary.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: Icon(Icons.photo_library_rounded,
-                      color: Theme.of(context).primaryColor),
+                  child: Icon(Icons.photo_library_rounded, color: c.primary),
                 ),
-                title: const Text('Choose from Gallery',
-                    style: TextStyle(fontWeight: FontWeight.w600)),
+                title: const Text(
+                  'Choose from Gallery',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
                 onTap: () async {
                   Navigator.pop(ctx);
                   final XFile? image =
@@ -214,15 +233,15 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                   leading: Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: Colors.red.withOpacity(0.1),
+                      color: c.red.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.delete_outline_rounded,
-                        color: Colors.red),
+                    child: Icon(Icons.delete_outline_rounded, color: c.red),
                   ),
-                  title: const Text('Remove Photo',
-                      style: TextStyle(
-                          color: Colors.red, fontWeight: FontWeight.w600)),
+                  title: Text(
+                    'Remove Photo',
+                    style: TextStyle(color: c.red, fontWeight: FontWeight.w600),
+                  ),
                   onTap: () {
                     Navigator.pop(ctx);
                     setState(() => _selectedImage = null);
@@ -236,13 +255,10 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     );
   }
 
-  // ─── COMPRESS & UPLOAD IMAGE ───────────────────────────────────────────────
-
   Future<String?> _uploadImage(String userId) async {
     if (_selectedImage == null) return null;
 
     try {
-      // Compress before uploading — reduces size by ~70%
       final compressedBytes = await FlutterImageCompress.compressWithFile(
         _selectedImage!.path,
         minWidth: 800,
@@ -265,8 +281,6 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     }
   }
 
-  // ─── PICK LOCATION ─────────────────────────────────────────────────────────
-
   Future<void> _pickLocationOnMap() async {
     final result = await Navigator.push(
       context,
@@ -277,6 +291,7 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
       setState(() => _isLoading = true);
       try {
         _selectedGeoPoint = GeoPoint(result.latitude, result.longitude);
+        _selectedAddressId = null;
         final placemarks = await placemarkFromCoordinates(
           result.latitude,
           result.longitude,
@@ -298,13 +313,36 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     }
   }
 
-  // ─── DATE & TIME ───────────────────────────────────────────────────────────
+  void _applySavedAddress(String docId, Map<String, dynamic> addr) {
+    HapticFeedback.selectionClick();
+    final fullAddress = (addr['fullAddress'] ?? '').toString().trim();
+    final GeoPoint? loc = addr['location'] is GeoPoint
+        ? addr['location'] as GeoPoint
+        : null;
+    setState(() {
+      _selectedAddressId = docId;
+      _addressController.text = fullAddress;
+      if (loc != null) {
+        _selectedGeoPoint = loc;
+      }
+    });
+    if (loc == null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            'Address filled! Tap the pin icon to lock GPS coordinates.',
+          ),
+        ),
+      );
+    }
+  }
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
     final picked = await showDatePicker(
       context: context,
-      initialDate: now,
+      initialDate: _selectedDate ?? now,
       firstDate: now,
       lastDate: now.add(const Duration(days: 30)),
     );
@@ -314,12 +352,10 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
   Future<void> _pickTime() async {
     final picked = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.now(),
+      initialTime: _selectedTime ?? TimeOfDay.now(),
     );
     if (picked != null) setState(() => _selectedTime = picked);
   }
-
-  // ─── POST JOB ──────────────────────────────────────────────────────────────
 
   Future<void> _postJob() async {
     if (!_formKey.currentState!.validate()) return;
@@ -339,7 +375,8 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-              'Please pin your location on the map for accurate agent matching.'),
+            'Please pin your location on the map for accurate agent matching.',
+          ),
           backgroundColor: Colors.orange,
           behavior: SnackBarBehavior.floating,
         ),
@@ -347,16 +384,19 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
       return;
     }
 
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('You must be logged in to book!')),
+      );
+      return;
+    }
+
+    await HapticFeedback.mediumImpact();
+    if (!mounted) return;
     setState(() => _isLoading = true);
 
     try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('You must be logged in to book!')),
-        );
-        return;
-      }
 
       final String? imageUrl = await _uploadImage(user.uid);
 
@@ -420,98 +460,116 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     }
   }
 
-  // ─── BUILD ─────────────────────────────────────────────────────────────────
+  bool _isSameDay(DateTime? a, DateTime b) {
+    if (a == null) return false;
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final c = ServiceSphereColors.of(context);
     final hints = _getCategoryHints();
-    final isDark = theme.brightness == Brightness.dark;
-
-    // Premium Colors
-    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF4F7FC);
-    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final user = FirebaseAuth.instance.currentUser;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final tomorrow = today.add(const Duration(days: 1));
 
     return Scaffold(
-      backgroundColor: bgColor,
+      backgroundColor: c.bg,
       body: CustomScrollView(
         slivers: [
-          // ── APP BAR ────────────────────────────────────────────────────
           SliverAppBar(
-            expandedHeight: 100.0,
             pinned: true,
-            backgroundColor: isDark ? const Color(0xFF1E1E1E) : bgColor,
+            backgroundColor: c.surface,
             elevation: 0,
+            scrolledUnderElevation: 0.5,
             leading: IconButton(
               icon: Icon(
                 Icons.arrow_back_ios_new_rounded,
-                color: textColor,
+                color: c.textPrimary,
                 size: 20,
               ),
               onPressed: () => Navigator.pop(context),
             ),
-            flexibleSpace: FlexibleSpaceBar(
-              centerTitle: true,
-              title: Text(
-                'Book ${widget.categoryName}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: textColor,
-                  fontSize: 18,
-                ),
+            centerTitle: true,
+            title: Text(
+              'Book ${widget.categoryName}',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+                fontSize: 17.5,
               ),
             ),
           ),
-
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.all(24.0),
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
               child: Form(
                 key: _formKey,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // ── HEADER ─────────────────────────────────────────
+                    if (widget.preferredAgentName != null &&
+                        widget.preferredAgentName!.isNotEmpty) ...[
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: c.teal.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: c.teal.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.verified_rounded, color: c.teal),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Direct request to ${widget.preferredAgentName}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                    ],
                     Text(
                       'Describe your task',
                       style: TextStyle(
                         fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        color: textColor,
+                        fontWeight: FontWeight.w800,
+                        color: c.textPrimary,
                         letterSpacing: -0.5,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text(
-                      'Describe the issue clearly. Verified nearby agents will review your post and offer precise price quotes.',
+                      'Share clear task details so verified local partners can send accurate quotes quickly.',
                       style: TextStyle(
-                        color:
-                            isDark ? Colors.grey[400] : const Color(0xFF64748B),
-                        fontSize: 14,
-                        height: 1.4,
+                        color: c.textSecondary,
+                        fontSize: 13.5,
+                        height: 1.45,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 24),
 
                     // ── IMAGE PICKER ───────────────────────────────────
                     GestureDetector(
                       onTap: _pickImage,
                       child: Container(
-                        height: 160,
+                        height: 150,
                         width: double.infinity,
                         decoration: BoxDecoration(
-                          color:
-                              isDark ? const Color(0xFF1E1E1E) : Colors.white,
+                          color: c.surface,
                           borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color:
-                                  Colors.black.withOpacity(isDark ? 0.2 : 0.02),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
+                          border: Border.all(color: c.border),
                           image: _selectedImage != null
                               ? DecorationImage(
                                   image: FileImage(File(_selectedImage!.path)),
@@ -526,23 +584,20 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                                   Container(
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(
-                                      color: theme.colorScheme.primary
-                                          .withOpacity(0.1),
+                                      color: c.primary.withValues(alpha: 0.12),
                                       shape: BoxShape.circle,
                                     ),
                                     child: Icon(
                                       Icons.add_photo_alternate_rounded,
-                                      size: 32,
-                                      color: theme.colorScheme.primary,
+                                      size: 28,
+                                      color: c.primary,
                                     ),
                                   ),
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: 10),
                                   Text(
                                     'Add Reference Photo (Optional)',
                                     style: TextStyle(
-                                      color: isDark
-                                          ? Colors.grey[400]
-                                          : const Color(0xFF64748B),
+                                      color: c.textSecondary,
                                       fontWeight: FontWeight.w700,
                                       fontSize: 13,
                                     ),
@@ -552,8 +607,8 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                             : Stack(
                                 children: [
                                   Positioned(
-                                    top: 12,
-                                    right: 12,
+                                    top: 10,
+                                    right: 10,
                                     child: GestureDetector(
                                       onTap: () =>
                                           setState(() => _selectedImage = null),
@@ -575,11 +630,11 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                               ),
                       ),
                     ),
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 24),
 
-                    // ── JOB TITLE ──────────────────────────────────────
+                    // ── JOB TITLE & DESCRIPTION ────────────────────────
                     _buildTextField(
-                      context: context,
+                      c: c,
                       controller: _titleController,
                       label: 'Job Title',
                       hint: hints['title']!,
@@ -587,11 +642,9 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                       validator: (v) =>
                           v == null || v.trim().isEmpty ? 'Required' : null,
                     ),
-                    const SizedBox(height: 20),
-
-                    // ── DESCRIPTION ────────────────────────────────────
+                    const SizedBox(height: 18),
                     _buildTextField(
-                      context: context,
+                      c: c,
                       controller: _descController,
                       label: 'Detailed Description',
                       hint: hints['desc']!,
@@ -600,14 +653,87 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                     ),
                     const SizedBox(height: 20),
 
-                    // ── DATE & TIME ────────────────────────────────────
+                    // ── QUICK DATE & TIME PRESETS ──────────────────────
+                    Text(
+                      'Schedule Visit',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _QuickChoiceChip(
+                          c: c,
+                          label: 'Today',
+                          selected: _isSameDay(_selectedDate, today),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _selectedDate = today);
+                          },
+                        ),
+                        _QuickChoiceChip(
+                          c: c,
+                          label: 'Tomorrow',
+                          selected: _isSameDay(_selectedDate, tomorrow),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _selectedDate = tomorrow);
+                          },
+                        ),
+                        _QuickChoiceChip(
+                          c: c,
+                          label: '10:00 AM',
+                          selected: _selectedTime?.hour == 10 &&
+                              _selectedTime?.minute == 0,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(
+                              () => _selectedTime =
+                                  const TimeOfDay(hour: 10, minute: 0),
+                            );
+                          },
+                        ),
+                        _QuickChoiceChip(
+                          c: c,
+                          label: '2:00 PM',
+                          selected: _selectedTime?.hour == 14 &&
+                              _selectedTime?.minute == 0,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(
+                              () => _selectedTime =
+                                  const TimeOfDay(hour: 14, minute: 0),
+                            );
+                          },
+                        ),
+                        _QuickChoiceChip(
+                          c: c,
+                          label: '6:00 PM',
+                          selected: _selectedTime?.hour == 18 &&
+                              _selectedTime?.minute == 0,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(
+                              () => _selectedTime =
+                                  const TimeOfDay(hour: 18, minute: 0),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         Expanded(
                           child: GestureDetector(
                             onTap: _pickDate,
                             child: _buildPickerContainer(
-                              context,
+                              c,
                               icon: Icons.calendar_today_rounded,
                               label: 'Scheduled Date',
                               value: _selectedDate == null
@@ -618,12 +744,12 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 16),
+                        const SizedBox(width: 14),
                         Expanded(
                           child: GestureDetector(
                             onTap: _pickTime,
                             child: _buildPickerContainer(
-                              context,
+                              c,
                               icon: Icons.access_time_rounded,
                               label: 'Preferred Time',
                               value: _selectedTime == null
@@ -635,11 +761,70 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 22),
 
-                    // ── ADDRESS ────────────────────────────────────────
+                    // ── SAVED ADDRESSES QUICK CHIPS ────────────────────
+                    if (user != null)
+                      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        stream: FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(user.uid)
+                            .collection('addresses')
+                            .orderBy('createdAt', descending: true)
+                            .snapshots(),
+                        builder: (context, addrSnap) {
+                          final docs = addrSnap.data?.docs ?? [];
+                          if (docs.isEmpty) return const SizedBox.shrink();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Saved Addresses',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: 38,
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: docs.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(width: 8),
+                                  itemBuilder: (context, idx) {
+                                    final doc = docs[idx];
+                                    final data = doc.data();
+                                    final label =
+                                        (data['label'] ?? 'Saved').toString();
+                                    final selected =
+                                        _selectedAddressId == doc.id;
+                                    return _QuickChoiceChip(
+                                      c: c,
+                                      icon: label.toLowerCase() == 'home'
+                                          ? Icons.home_rounded
+                                          : label.toLowerCase() == 'office'
+                                              ? Icons.work_rounded
+                                              : Icons.location_on_rounded,
+                                      label: label,
+                                      selected: selected,
+                                      onTap: () =>
+                                          _applySavedAddress(doc.id, data),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                          );
+                        },
+                      ),
+
+                    // ── ADDRESS FIELD ──────────────────────────────────
                     _buildTextField(
-                      context: context,
+                      c: c,
                       controller: _addressController,
                       label: 'Service Address',
                       hint: 'Type address or drop map pin',
@@ -652,39 +837,44 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                               child: SizedBox(
                                 width: 20,
                                 height: 20,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2.5),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                ),
                               ),
                             )
                           : Container(
                               margin: const EdgeInsets.all(6),
                               decoration: BoxDecoration(
-                                color: Colors.blue.withOpacity(0.1),
+                                color: c.accentBlue.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: IconButton(
-                                icon: const Icon(Icons.pin_drop_rounded,
-                                    color: Colors.blue),
+                                icon: Icon(
+                                  Icons.pin_drop_rounded,
+                                  color: c.accentBlue,
+                                ),
                                 onPressed: _pickLocationOnMap,
                                 tooltip: 'Pin on Map',
                               ),
                             ),
                     ),
 
-                    // Location pin status indicator
                     Padding(
                       padding: const EdgeInsets.only(top: 10, left: 4),
                       child: _selectedGeoPoint != null
                           ? Row(
                               children: [
-                                const Icon(Icons.check_circle_rounded,
-                                    color: Colors.green, size: 16),
+                                Icon(
+                                  Icons.check_circle_rounded,
+                                  color: c.emerald,
+                                  size: 16,
+                                ),
                                 const SizedBox(width: 6),
                                 Text(
-                                  'Precise GPS coordinate locked ✓',
+                                  'Precise GPS coordinate locked',
                                   style: TextStyle(
-                                    color: Colors.green[600],
-                                    fontSize: 13,
+                                    color: c.emerald,
+                                    fontSize: 12.5,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -692,25 +882,28 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                             )
                           : Row(
                               children: [
-                                Icon(Icons.info_outline_rounded,
-                                    color: Colors.orange[700], size: 16),
+                                Icon(
+                                  Icons.info_outline_rounded,
+                                  color: c.amber,
+                                  size: 16,
+                                ),
                                 const SizedBox(width: 6),
                                 Text(
-                                  'Drop a map pin to locate nearby pros',
+                                  'Drop a map pin or pick a saved GPS address',
                                   style: TextStyle(
-                                    color: Colors.orange[700],
-                                    fontSize: 13,
+                                    color: c.amber,
+                                    fontSize: 12.5,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ],
                             ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
 
                     // ── PHONE NUMBER ───────────────────────────────────
                     _buildTextField(
-                      context: context,
+                      c: c,
                       controller: _phoneController,
                       label: 'Contact Number',
                       hint: '10-digit mobile number',
@@ -724,29 +917,25 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                       },
                     ),
 
-                    const SizedBox(height: 48),
+                    const SizedBox(height: 36),
 
-                    // ── SUBMIT BUTTON ──────────────────────────────────
                     SizedBox(
                       width: double.infinity,
-                      height: 56,
+                      height: 54,
                       child: ElevatedButton(
                         onPressed: _isLoading ? null : _postJob,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: theme.colorScheme.primary,
-                          disabledBackgroundColor:
-                              theme.colorScheme.primary.withOpacity(0.4),
+                          backgroundColor: c.primary,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(16),
                           ),
-                          elevation: 4,
-                          shadowColor:
-                              theme.colorScheme.primary.withOpacity(0.4),
                         ),
                         child: _isLoading
                             ? const SizedBox(
-                                width: 24,
-                                height: 24,
+                                width: 22,
+                                height: 22,
                                 child: CircularProgressIndicator(
                                   color: Colors.white,
                                   strokeWidth: 2.5,
@@ -757,13 +946,10 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                  letterSpacing: 0.5,
                                 ),
                               ),
                       ),
                     ),
-                    const SizedBox(height: 40),
                   ],
                 ),
               ),
@@ -774,36 +960,22 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     );
   }
 
-  // ─── HELPER WIDGETS ────────────────────────────────────────────────────────
-
   Widget _buildPickerContainer(
-    BuildContext context, {
+    ServiceSphereColors c, {
     required IconData icon,
     required String label,
     required String value,
     bool isSelected = false,
   }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF1E1E1E) : Colors.white;
-
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
       decoration: BoxDecoration(
-        color: cardColor,
+        color: c.surface,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isSelected ? theme.colorScheme.primary : Colors.transparent,
-          width: 2,
+          color: isSelected ? c.primary : c.border,
+          width: isSelected ? 1.8 : 1,
         ),
-        boxShadow: [
-          if (!isDark)
-            BoxShadow(
-              color: Colors.black.withOpacity(0.03),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -812,33 +984,27 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
             children: [
               Icon(
                 icon,
-                size: 16,
-                color: isSelected
-                    ? theme.colorScheme.primary
-                    : const Color(0xFF64748B),
+                size: 15,
+                color: isSelected ? c.primary : c.textSecondary,
               ),
               const SizedBox(width: 6),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w700,
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : const Color(0xFF64748B),
+                  color: isSelected ? c.primary : c.textSecondary,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
             value,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: 13.5,
               fontWeight: FontWeight.w800,
-              color: isSelected
-                  ? (isDark ? Colors.white : const Color(0xFF1E293B))
-                  : const Color(0xFFCBD5E1),
+              color: isSelected ? c.textPrimary : c.textMuted,
             ),
           ),
         ],
@@ -847,7 +1013,7 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
   }
 
   Widget _buildTextField({
-    required BuildContext context,
+    required ServiceSphereColors c,
     required TextEditingController controller,
     required String label,
     required String hint,
@@ -858,21 +1024,17 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
     Widget? suffixIcon,
     int? maxLength,
   }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final inputBg = isDark ? const Color(0xFF1E1E1E) : Colors.white;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          padding: const EdgeInsets.only(left: 2, bottom: 7),
           child: Text(
             label,
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: isDark ? Colors.grey[400] : const Color(0xFF64748B),
+              color: c.textSecondary,
             ),
           ),
         ),
@@ -882,50 +1044,111 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
           keyboardType: keyboardType,
           validator: validator,
           maxLength: maxLength,
-          buildCounter: (context,
-                  {required currentLength, required isFocused, maxLength}) =>
+          buildCounter: (
+            context, {
+            required currentLength,
+            required isFocused,
+            maxLength,
+          }) =>
               null,
           style: TextStyle(
-            color: isDark ? Colors.white : const Color(0xFF1E293B),
+            color: c.textPrimary,
             fontWeight: FontWeight.w600,
           ),
           decoration: InputDecoration(
             filled: true,
-            fillColor: inputBg,
-            prefixIcon: Icon(icon, color: const Color(0xFF94A3B8), size: 22),
+            fillColor: c.surface,
+            prefixIcon: Icon(icon, color: c.textMuted, size: 21),
             suffixIcon: suffixIcon,
             hintText: hint,
-            hintStyle: const TextStyle(
-              color: Color(0xFFCBD5E1),
-              fontSize: 14,
+            hintStyle: TextStyle(
+              color: c.textMuted,
+              fontSize: 13.5,
               fontWeight: FontWeight.w500,
             ),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 16,
+            ),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide.none,
+              borderSide: BorderSide(color: c.border),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide.none,
+              borderSide: BorderSide(color: c.border),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(16),
-              borderSide:
-                  BorderSide(color: theme.colorScheme.primary, width: 2),
+              borderSide: BorderSide(color: c.primary, width: 1.8),
             ),
             errorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(16),
-              borderSide: const BorderSide(color: Colors.redAccent, width: 1.5),
+              borderSide: BorderSide(color: c.red, width: 1.5),
             ),
             focusedErrorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(16),
-              borderSide: const BorderSide(color: Colors.redAccent, width: 2),
+              borderSide: BorderSide(color: c.red, width: 1.8),
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _QuickChoiceChip extends StatelessWidget {
+  final ServiceSphereColors c;
+  final String label;
+  final IconData? icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _QuickChoiceChip({
+    required this.c,
+    required this.label,
+    this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? c.primary.withValues(alpha: 0.14) : c.surface,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: selected ? c.primary : c.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 14,
+                  color: selected ? c.primary : c.textSecondary,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: selected ? c.primary : c.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

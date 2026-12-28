@@ -1,21 +1,24 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 
 // --- FEATURE IMPORTS ---
-import 'package:servicesphere/features/profile/screens/profile_screen.dart';
-import 'package:servicesphere/features/home/models/service_category_model.dart';
-import 'package:servicesphere/features/home/screens/all_categories_screen.dart';
-import 'package:servicesphere/features/home/screens/agent_list_screen.dart';
+import 'package:servicesphere/core/services/notification_service.dart';
+import 'package:servicesphere/core/theme/app_theme.dart';
+import 'package:servicesphere/core/widgets/shimmer_box.dart';
 import 'package:servicesphere/features/booking/book_service_screen.dart';
+import 'package:servicesphere/features/home/models/service_category_model.dart';
+import 'package:servicesphere/features/home/screens/agent_list_screen.dart';
+import 'package:servicesphere/features/home/screens/all_categories_screen.dart';
 import 'package:servicesphere/features/jobs/screens/my_bookings_screen.dart';
 import 'package:servicesphere/features/jobs/widgets/booking_card.dart';
 import 'package:servicesphere/features/notification/notification_screen.dart';
-import 'package:servicesphere/core/services/notification_service.dart';
+import 'package:servicesphere/features/profile/screens/profile_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -30,6 +33,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
+  int _selectedIndex = 0;
   String _searchQuery = '';
 
   final Map<String, String> _previousStatuses = {};
@@ -80,8 +84,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _checkoutWatchdogTimer?.cancel();
     } else if (state == AppLifecycleState.resumed &&
         _checkoutWentToBackground) {
-      // Give Razorpay's activity result a moment to deliver callbacks first;
-      // if none arrive, clear the spinner so the button never stays stuck.
       _checkoutWatchdogTimer?.cancel();
       _checkoutWatchdogTimer = Timer(const Duration(seconds: 2), () {
         if (mounted && _processingPaymentJobId != null) {
@@ -147,8 +149,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _checkoutWentToBackground = false;
     });
 
-    // Safety guard: Razorpay.open is async void, so if CheckoutActivity fails
-    // to launch without throwing synchronously, reset the loading state.
     _checkoutWatchdogTimer?.cancel();
     _checkoutWatchdogTimer = Timer(const Duration(seconds: 6), () {
       if (mounted &&
@@ -170,24 +170,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       'name': 'ServiceSphere',
       'description': 'Payment for $descriptionTitle',
       'timeout': 120,
-      'theme': {
-        'color': '#0F172A',
-      },
-      'prefill': {
-        'contact': userPhone,
-        'email': userEmail,
-      },
-      'retry': {
-        'enabled': true,
-        'max_count': 1,
-      },
-      'modal': {
-        'confirm_close': true,
-        'animation': true,
-      },
-      'notes': {
-        'jobId': jobId,
-      },
+      'theme': {'color': '#0F172A'},
+      'prefill': {'contact': userPhone, 'email': userEmail},
+      'retry': {'enabled': true, 'max_count': 1},
+      'modal': {'confirm_close': true, 'animation': true},
+      'notes': {'jobId': jobId},
     };
 
     try {
@@ -270,11 +257,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _checkAndShowWelcome() async {
-    if (_user == null) return;
+    final user = _user;
+    if (user == null) return;
     try {
       final userDoc = await FirebaseFirestore.instance
           .collection('users')
-          .doc(_user!.uid)
+          .doc(user.uid)
           .get();
       if (!userDoc.exists) return;
       final data = userDoc.data();
@@ -283,7 +271,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!hasSeenWelcome) {
         await FirebaseFirestore.instance
             .collection('users')
-            .doc(_user!.uid)
+            .doc(user.uid)
             .update({'hasSeenWelcome': true});
         await Future.delayed(const Duration(seconds: 2));
         if (!mounted) return;
@@ -307,11 +295,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _listenForJobUpdates() {
-    if (_user == null) return;
+    final user = _user;
+    if (user == null) return;
 
     _jobListener = FirebaseFirestore.instance
         .collection('serviceRequests')
-        .where('customerId', isEqualTo: _user!.uid)
+        .where('customerId', isEqualTo: user.uid)
         .snapshots()
         .listen((snapshot) {
       if (!mounted) return;
@@ -343,7 +332,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (newQuoteCount > previousQuoteCount) {
           _showStatusSnackBar(
             message: "New quote received for '$title'",
-            color: Colors.purple,
+            color: Colors.indigo,
             icon: Icons.attach_money,
           );
           NotificationService().showSystemAlert(
@@ -367,7 +356,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           } else if (newStatus == 'pending_approval') {
             _showStatusSnackBar(
               message: "New quote received for '$title'",
-              color: Colors.purple,
+              color: Colors.indigo,
               icon: Icons.attach_money,
             );
             NotificationService().showSystemAlert(
@@ -398,7 +387,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             newPaymentStatus == 'pending_payment') {
           _showStatusSnackBar(
             message: "Payment requested for '$title'",
-            color: Colors.indigo,
+            color: Colors.teal,
             icon: Icons.payments_rounded,
           );
           NotificationService().showSystemAlert(
@@ -415,22 +404,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-  void _showStatusSnackBar(
-      {required String message, required Color color, required IconData icon}) {
+  void _showStatusSnackBar({
+    required String message,
+    required Color color,
+    required IconData icon,
+  }) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
         backgroundColor: color,
         margin: const EdgeInsets.all(16),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         content: Row(
           children: [
             Icon(icon, color: Colors.white, size: 18),
             const SizedBox(width: 10),
             Expanded(
-                child: Text(message,
-                    style: const TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.w500))),
+              child: Text(
+                message,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -444,136 +441,265 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return 'Good Evening';
   }
 
+  void _switchTab(int index) {
+    if (index == _selectedIndex) return;
+    HapticFeedback.selectionClick();
+    setState(() => _selectedIndex = index);
+  }
+
+  Future<void> _onRefresh() async {
+    await HapticFeedback.lightImpact();
+    await Future.delayed(const Duration(milliseconds: 450));
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = ServiceSphereColors.of(context);
 
+    final pages = [
+      _buildExploreTab(c),
+      MyBookingsScreen(
+        showBackButton: false,
+        processingPaymentJobId: _processingPaymentJobId,
+        onPayOnline: _startOnlinePayment,
+      ),
+      const AgentListScreen(showBackButton: false),
+      const ProfileScreen(showBackButton: false),
+    ];
+
+    return PopScope(
+      canPop: _selectedIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selectedIndex != 0) {
+          setState(() => _selectedIndex = 0);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: c.bg,
+        body: IndexedStack(index: _selectedIndex, children: pages),
+        bottomNavigationBar: _buildBottomNav(c),
+      ),
+    );
+  }
+
+  Widget _buildBottomNav(ServiceSphereColors c) {
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.border)),
+      ),
+      child: NavigationBarTheme(
+        data: NavigationBarThemeData(
+          backgroundColor: c.surface,
+          indicatorColor: c.primary.withValues(alpha: 0.14),
+          surfaceTintColor: Colors.transparent,
+          labelTextStyle: WidgetStateProperty.resolveWith((states) {
+            final selected = states.contains(WidgetState.selected);
+            return TextStyle(
+              fontSize: 11.5,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+              color: selected ? c.primary : c.textSecondary,
+            );
+          }),
+          iconTheme: WidgetStateProperty.resolveWith((states) {
+            final selected = states.contains(WidgetState.selected);
+            return IconThemeData(
+              color: selected ? c.primary : c.textSecondary,
+              size: 22,
+            );
+          }),
+        ),
+        child: NavigationBar(
+          height: 68,
+          selectedIndex: _selectedIndex,
+          onDestinationSelected: _switchTab,
+          destinations: [
+            const NavigationDestination(
+              icon: Icon(Icons.explore_outlined),
+              selectedIcon: Icon(Icons.explore_rounded),
+              label: 'Explore',
+            ),
+            NavigationDestination(
+              icon: _BookingsNavIcon(userId: _user?.uid, selected: false),
+              selectedIcon: _BookingsNavIcon(userId: _user?.uid, selected: true),
+              label: 'Bookings',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.verified_user_outlined),
+              selectedIcon: Icon(Icons.verified_user_rounded),
+              label: 'Experts',
+            ),
+            const NavigationDestination(
+              icon: Icon(Icons.person_outline_rounded),
+              selectedIcon: Icon(Icons.person_rounded),
+              label: 'Profile',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExploreTab(ServiceSphereColors c) {
     final rawName = _user?.displayName?.split(' ').first ?? '';
     final displayName = rawName.trim().isNotEmpty ? rawName.trim() : 'there';
     final photoUrl = _user?.photoURL ?? '';
 
-    return Scaffold(
-      backgroundColor:
-          isDark ? const Color(0xFF121212) : const Color(0xFFF5F6FA),
-      body: CustomScrollView(
+    return RefreshIndicator(
+      onRefresh: _onRefresh,
+      color: c.primary,
+      child: CustomScrollView(
         controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
         slivers: [
           SliverAppBar(
             floating: true,
             pinned: true,
             snap: false,
             elevation: 0,
-            scrolledUnderElevation: 1,
-            backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+            scrolledUnderElevation: 0.5,
+            backgroundColor: c.surface,
             title: Row(
               children: [
                 GestureDetector(
-                  onTap: () => Navigator.push(context,
-                      MaterialPageRoute(builder: (_) => const ProfileScreen())),
-                  child: Hero(
-                    tag: 'user_avatar',
-                    child: CircleAvatar(
-                      radius: 20,
-                      backgroundColor: theme.colorScheme.primaryContainer,
-                      backgroundImage:
-                          photoUrl.isNotEmpty ? NetworkImage(photoUrl) : null,
-                      child: photoUrl.isEmpty
-                          ? Text(
-                              displayName[0].toUpperCase(),
-                              style: TextStyle(
-                                  color: theme.colorScheme.primary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 16),
-                            )
-                          : null,
-                    ),
+                  onTap: () => _switchTab(3),
+                  child: CircleAvatar(
+                    radius: 20,
+                    backgroundColor: c.primary.withValues(alpha: 0.14),
+                    backgroundImage:
+                        photoUrl.isNotEmpty ? NetworkImage(photoUrl) : null,
+                    child: photoUrl.isEmpty
+                        ? Text(
+                            displayName[0].toUpperCase(),
+                            style: TextStyle(
+                              color: c.primary,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                            ),
+                          )
+                        : null,
                   ),
                 ),
                 const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_getGreeting(),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _getGreeting(),
                         style: TextStyle(
-                            color: Colors.grey[500],
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: 0.3)),
-                    Text(displayName,
+                          color: c.textSecondary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: isDark ? Colors.white : Colors.black87,
-                            fontSize: 17,
-                            height: 1.1)),
-                  ],
+                          fontWeight: FontWeight.w800,
+                          color: c.textPrimary,
+                          fontSize: 17.5,
+                          height: 1.15,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
             actions: [
-              _NotificationBell(userId: _user?.uid),
-              const SizedBox(width: 8),
+              _NotificationBell(userId: _user?.uid, colors: c),
+              const SizedBox(width: 6),
             ],
           ),
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
               child: _SearchBar(
-                  controller: _searchController, searchQuery: _searchQuery),
+                controller: _searchController,
+                searchQuery: _searchQuery,
+                colors: c,
+              ),
             ),
           ),
-          if (_searchQuery.isEmpty)
+          if (_searchQuery.isEmpty) ...[
+            if (_user != null)
+              SliverToBoxAdapter(
+                child: _PriorityActionBanner(
+                  userId: _user.uid,
+                  colors: c,
+                  onTap: () => _switchTab(1),
+                ),
+              ),
             const SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+                padding: EdgeInsets.fromLTRB(16, 14, 16, 0),
                 child: _PromoBanner(),
               ),
             ),
-          if (_searchQuery.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
                 child: InkWell(
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const AgentListScreen()),
-                  ),
-                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _switchTab(2),
+                  borderRadius: BorderRadius.circular(16),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
+                      horizontal: 14,
+                      vertical: 13,
                     ),
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.2),
-                      ),
+                      color: c.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: c.border),
                     ),
                     child: Row(
                       children: [
-                        Icon(
-                          Icons.verified_user_rounded,
-                          color: theme.colorScheme.primary,
-                          size: 20,
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: c.accentBlue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            Icons.verified_user_rounded,
+                            color: c.accentBlue,
+                            size: 19,
+                          ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 12),
                         Expanded(
-                          child: Text(
-                            'Browse Verified Experts & Request Directly',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                              color: isDark ? Colors.white : Colors.black87,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Browse Verified Experts',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13.5,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                'Check ratings & request your preferred pro directly',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         Icon(
                           Icons.arrow_forward_ios_rounded,
                           size: 14,
-                          color: Colors.grey[500],
+                          color: c.textMuted,
                         ),
                       ],
                     ),
@@ -581,9 +707,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
+          ],
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 24, 16, 14),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -593,24 +720,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         : 'Search Results',
                     style: TextStyle(
                       fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white : Colors.black87,
+                      fontWeight: FontWeight.w800,
+                      color: c.textPrimary,
                     ),
                   ),
                   if (_searchQuery.isEmpty)
-                    GestureDetector(
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => const AllCategoriesScreen(),
                         ),
                       ),
-                      child: Text(
-                        'See all',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.w600,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          'See all',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: c.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
@@ -626,10 +760,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               final visibleCats = _searchQuery.isEmpty
                   ? buildHomeGridCategories(allCats)
                   : allCats
-                        .where(
-                          (c) => c.name.toLowerCase().contains(_searchQuery),
-                        )
-                        .toList();
+                      .where(
+                        (cat) => cat.name.toLowerCase().contains(_searchQuery),
+                      )
+                      .toList();
 
               if (visibleCats.isEmpty) {
                 return SliverToBoxAdapter(
@@ -641,13 +775,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           Icon(
                             Icons.search_off_rounded,
                             size: 48,
-                            color: Colors.grey[300],
+                            color: c.textMuted,
                           ),
                           const SizedBox(height: 12),
                           Text(
                             "No services found for '$_searchQuery'",
                             style: TextStyle(
-                              color: Colors.grey[500],
+                              color: c.textSecondary,
                               fontSize: 14,
                             ),
                           ),
@@ -664,12 +798,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 4,
                     crossAxisSpacing: 12,
-                    mainAxisSpacing: 16,
-                    childAspectRatio: 0.75,
+                    mainAxisSpacing: 14,
+                    childAspectRatio: 0.74,
                   ),
                   delegate: SliverChildBuilderDelegate(
-                    (context, index) =>
-                        _ServiceCard(category: visibleCats[index]),
+                    (context, index) => _ServiceCard(
+                      category: visibleCats[index],
+                      colors: c,
+                    ),
                     childCount: visibleCats.length,
                   ),
                 ),
@@ -679,7 +815,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (_searchQuery.isEmpty) ...[
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 32, 16, 16),
+                padding: const EdgeInsets.fromLTRB(16, 28, 16, 12),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -687,23 +823,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       'Active Bookings',
                       style: TextStyle(
                         fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.white : Colors.black87,
+                        fontWeight: FontWeight.w800,
+                        color: c.textPrimary,
                       ),
                     ),
-                    GestureDetector(
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const MyBookingsScreen(),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _switchTab(1),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
                         ),
-                      ),
-                      child: Text(
-                        'History',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: theme.colorScheme.primary,
-                          fontWeight: FontWeight.w600,
+                        child: Text(
+                          'View all',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: c.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ),
@@ -715,9 +853,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               userId: _user?.uid,
               processingPaymentJobId: _processingPaymentJobId,
               onPayOnline: _startOnlinePayment,
+              onOpenHistory: () => _switchTab(1),
             ),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 100)),
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
       ),
     );
@@ -725,22 +864,218 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// NOTIFICATION BELL
+// LIVE BOOKINGS NAV BADGE
+// ═══════════════════════════════════════════════════════════════════════════════
+
+class _BookingsNavIcon extends StatelessWidget {
+  final String? userId;
+  final bool selected;
+
+  const _BookingsNavIcon({required this.userId, required this.selected});
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = Icon(
+      selected ? Icons.receipt_long_rounded : Icons.receipt_long_outlined,
+    );
+    if (userId == null) return icon;
+
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('serviceRequests')
+          .where('customerId', isEqualTo: userId)
+          .snapshots(),
+      builder: (context, snapshot) {
+        final docs = snapshot.data?.docs ?? [];
+        final activeCount = docs.where((d) {
+          final status = (d.data() as Map)['status'] ?? 'pending';
+          return status != 'completed' && status != 'cancelled';
+        }).length;
+        if (activeCount <= 0) return icon;
+        return Badge.count(
+          count: activeCount,
+          child: icon,
+        );
+      },
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// PRIORITY ACTIVE-JOB SPOTLIGHT BANNER
+// ═══════════════════════════════════════════════════════════════════════════════
+
+class _PriorityActionBanner extends StatelessWidget {
+  final String userId;
+  final ServiceSphereColors colors;
+  final VoidCallback onTap;
+
+  const _PriorityActionBanner({
+    required this.userId,
+    required this.colors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('serviceRequests')
+          .where('customerId', isEqualTo: userId)
+          .orderBy('createdAt', descending: true)
+          .limit(5)
+          .snapshots(),
+      builder: (context, snapshot) {
+        final docs = snapshot.data?.docs ?? [];
+        QueryDocumentSnapshot? urgent;
+        for (final doc in docs) {
+          final data = doc.data() as Map<String, dynamic>;
+          final status = (data['status'] ?? 'pending').toString();
+          final paymentStatus =
+              (data['paymentStatus'] ?? 'pending').toString();
+          final quotes = (data['quoteCount'] as num?)?.toInt() ?? 0;
+          if (status == 'completed' || status == 'cancelled') continue;
+          if (paymentStatus == 'pending_payment' ||
+              status == 'pending_approval' ||
+              status == 'accepted' ||
+              status == 'in_progress' ||
+              quotes > 0) {
+            urgent = doc;
+            break;
+          }
+        }
+        if (urgent == null) return const SizedBox.shrink();
+
+        final data = urgent.data() as Map<String, dynamic>;
+        final title = (data['title'] ?? 'Service').toString();
+        final status = (data['status'] ?? '').toString();
+        final paymentStatus = (data['paymentStatus'] ?? '').toString();
+        final price = (data['price'] ?? 0).toDouble();
+        final quoteCount = (data['quoteCount'] as num?)?.toInt() ?? 0;
+
+        late final String eyebrow;
+        late final String cta;
+        late final Color accent;
+        late final IconData icon;
+
+        if (status == 'in_progress' && paymentStatus == 'pending_payment') {
+          eyebrow = 'PAYMENT DUE';
+          cta = 'Pay ₹${price.toStringAsFixed(0)} now';
+          accent = colors.teal;
+          icon = Icons.payments_rounded;
+        } else if (status == 'in_progress' && paymentStatus == 'paid') {
+          eyebrow = 'PAYMENT VERIFIED';
+          cta = 'View Completion Code';
+          accent = colors.emerald;
+          icon = Icons.verified_user_rounded;
+        } else if (status == 'accepted') {
+          eyebrow = 'PARTNER CONFIRMED';
+          cta = 'View Start Code';
+          accent = colors.accentBlue;
+          icon = Icons.key_rounded;
+        } else if (status == 'pending_approval' || quoteCount > 0) {
+          eyebrow = quoteCount > 0
+              ? '$quoteCount LIVE ${quoteCount == 1 ? 'QUOTE' : 'QUOTES'} READY'
+              : 'QUOTE RECEIVED';
+          cta = 'Compare & accept';
+          accent = colors.indigo;
+          icon = Icons.local_offer_rounded;
+        } else {
+          eyebrow = 'IN PROGRESS';
+          cta = 'Track job status';
+          accent = colors.amber;
+          icon = Icons.handyman_rounded;
+        }
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          child: Material(
+            color: accent.withValues(alpha: colors.isDark ? 0.16 : 0.08),
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: accent.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: accent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(icon, color: Colors.white, size: 19),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            eyebrow,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: accent,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '$title · $cta',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 14,
+                      color: accent,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// NOTIFICATION BELL (DARK MODE SAFE)
 // ═══════════════════════════════════════════════════════════════════════════════
 
 class _NotificationBell extends StatelessWidget {
   final String? userId;
-  const _NotificationBell({required this.userId});
+  final ServiceSphereColors colors;
+
+  const _NotificationBell({required this.userId, required this.colors});
 
   @override
   Widget build(BuildContext context) {
-    if (userId == null) {
-      return IconButton(
-          icon: const Icon(Icons.notifications_none_rounded,
-              color: Colors.black87),
-          onPressed: () => Navigator.push(context,
-              MaterialPageRoute(builder: (_) => const NotificationsScreen())));
-    }
+    final iconButton = IconButton(
+      icon: Icon(Icons.notifications_none_rounded, color: colors.textPrimary),
+      onPressed: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+      ),
+    );
+    if (userId == null) return iconButton;
+
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('serviceRequests')
@@ -752,25 +1087,21 @@ class _NotificationBell extends StatelessWidget {
         return Stack(
           clipBehavior: Clip.none,
           children: [
-            IconButton(
-                icon: const Icon(Icons.notifications_none_rounded,
-                    color: Colors.black87),
-                onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const NotificationsScreen()))),
+            iconButton,
             if (hasUnread)
               Positioned(
-                  right: 10,
-                  top: 10,
-                  child: Container(
-                      width: 9,
-                      height: 9,
-                      decoration: BoxDecoration(
-                          color: Colors.red,
-                          shape: BoxShape.circle,
-                          border:
-                              Border.all(color: Colors.white, width: 1.5)))),
+                right: 10,
+                top: 10,
+                child: Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: colors.red,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: colors.surface, width: 1.5),
+                  ),
+                ),
+              ),
           ],
         );
       },
@@ -785,37 +1116,46 @@ class _NotificationBell extends StatelessWidget {
 class _SearchBar extends StatelessWidget {
   final TextEditingController controller;
   final String searchQuery;
-  const _SearchBar({required this.controller, required this.searchQuery});
+  final ServiceSphereColors colors;
+
+  const _SearchBar({
+    required this.controller,
+    required this.searchQuery,
+    required this.colors,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
+        color: colors.surface,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.3 : 0.06),
-              blurRadius: 12,
-              offset: const Offset(0, 4))
-        ],
+        border: Border.all(color: colors.border),
       ),
       child: TextField(
         controller: controller,
+        style: TextStyle(
+          color: colors.textPrimary,
+          fontWeight: FontWeight.w600,
+          fontSize: 14,
+        ),
         decoration: InputDecoration(
-          hintText: 'Search for cleaning, repair...',
-          hintStyle: TextStyle(color: Colors.grey[400], fontSize: 14),
-          prefixIcon: Icon(Icons.search_rounded, color: Colors.grey[400]),
+          filled: false,
+          hintText: 'Search plumbing, AC repair, cleaning...',
+          hintStyle: TextStyle(color: colors.textMuted, fontSize: 14),
+          prefixIcon: Icon(Icons.search_rounded, color: colors.textMuted),
           suffixIcon: searchQuery.isNotEmpty
               ? IconButton(
-                  icon: Icon(Icons.close_rounded, color: Colors.grey[400]),
+                  icon: Icon(Icons.close_rounded, color: colors.textMuted),
                   onPressed: () {
                     controller.clear();
                     FocusScope.of(context).unfocus();
-                  })
+                  },
+                )
               : null,
           border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(vertical: 15),
         ),
       ),
@@ -824,90 +1164,156 @@ class _SearchBar extends StatelessWidget {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// PROMO BANNER
+// DYNAMIC PROMO BANNER
 // ═══════════════════════════════════════════════════════════════════════════════
 
 class _PromoBanner extends StatelessWidget {
   const _PromoBanner();
+
+  String _inferPromoCategory(String title) {
+    final lower = title.toLowerCase();
+    for (final cat in allServiceCategories) {
+      if (cat.name != 'More' && lower.contains(cat.name.toLowerCase())) {
+        return cat.name;
+      }
+    }
+    if (lower.contains('clean')) return 'Cleaning';
+    if (lower.contains('plumb')) return 'Plumbing';
+    if (lower.contains('electr')) return 'Electrical';
+    if (lower.contains('paint')) return 'Painting';
+    if (lower.contains('ac')) return 'AC Repair';
+    if (lower.contains('carpent')) return 'Carpentry';
+    if (lower.contains('appliance')) return 'Appliance';
+    return '';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final c = ServiceSphereColors.of(context);
     return StreamBuilder<DocumentSnapshot>(
       stream: FirebaseFirestore.instance
           .collection('promotions')
           .doc('active')
           .snapshots(),
       builder: (context, snapshot) {
-        String title = 'Home Cleaning';
-        String discount = '20% OFF';
-        String validity = 'Valid until Oct 30';
-        bool isActive = true;
-        if (snapshot.hasData && snapshot.data!.exists) {
-          final data = snapshot.data!.data() as Map<String, dynamic>?;
-          if (data != null) {
-            isActive = (data['isActive'] as bool?) ?? true;
-            title = data['title'] ?? title;
-            discount = data['discount'] ?? discount;
-            validity = data['validity'] ?? validity;
-          }
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const SkeletonBox(
+            height: 112,
+            borderRadius: BorderRadius.all(Radius.circular(20)),
+          );
         }
+
+        if (!snapshot.hasData || !snapshot.data!.exists) {
+          return const SizedBox.shrink();
+        }
+
+        final data = snapshot.data!.data() as Map<String, dynamic>?;
+        if (data == null) return const SizedBox.shrink();
+
+        final bool isActive = (data['isActive'] as bool?) ?? true;
         if (!isActive) return const SizedBox.shrink();
-        return Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [
-              theme.colorScheme.primary,
-              theme.colorScheme.primary.withOpacity(0.75)
-            ], begin: Alignment.topLeft, end: Alignment.bottomRight),
+
+        final String title =
+            (data['title'] ?? 'Featured Home Service').toString();
+        final String discount =
+            (data['discount'] ?? 'SPECIAL OFFER').toString();
+        final String validity =
+            (data['validity'] ?? 'Limited time deal').toString();
+        final matchedCategory = _inferPromoCategory(title);
+
+        return Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
             borderRadius: BorderRadius.circular(20),
-            boxShadow: [
-              BoxShadow(
-                  color: theme.colorScheme.primary.withOpacity(0.35),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6))
-            ],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(20)),
-                        child: Text(discount,
-                            style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
-                                letterSpacing: 0.5))),
-                    const SizedBox(height: 8),
-                    Text(title,
-                        style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 20,
-                            height: 1.2)),
-                    const SizedBox(height: 6),
-                    Text(validity,
-                        style: const TextStyle(
-                            color: Colors.white70, fontSize: 12)),
-                  ],
+            onTap: () {
+              HapticFeedback.selectionClick();
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => matchedCategory.isNotEmpty
+                      ? BookServiceScreen(categoryName: matchedCategory)
+                      : const AllCategoriesScreen(),
                 ),
+              );
+            },
+            child: Ink(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    c.primary,
+                    const Color(0xFF0D9488),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(20),
               ),
-              Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.15),
-                      shape: BoxShape.circle),
-                  child: const Icon(Icons.local_offer_rounded,
-                      color: Colors.white, size: 28)),
-            ],
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            discount,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 11.5,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 20,
+                            height: 1.2,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '$validity · Tap to book →',
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.local_offer_rounded,
+                      color: Colors.white,
+                      size: 26,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         );
       },
@@ -921,59 +1327,72 @@ class _PromoBanner extends StatelessWidget {
 
 class _ServiceCard extends StatelessWidget {
   final ServiceCategory category;
-  const _ServiceCard({required this.category});
+  final ServiceSphereColors colors;
+
+  const _ServiceCard({required this.category, required this.colors});
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return GestureDetector(
-      onTap: () {
-        if (category.name == 'More') {
-          Navigator.push(context,
-              MaterialPageRoute(builder: (_) => const AllCategoriesScreen()));
-        } else {
-          Navigator.push(
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          if (category.name == 'More') {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AllCategoriesScreen()),
+            );
+          } else {
+            Navigator.push(
               context,
               MaterialPageRoute(
-                  builder: (_) =>
-                      BookServiceScreen(categoryName: category.name)));
-        }
-      },
-      child: Column(
-        children: [
-          Expanded(
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-                borderRadius: BorderRadius.circular(18),
-                boxShadow: [
-                  BoxShadow(
-                      color: Colors.black.withOpacity(isDark ? 0.3 : 0.04),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4))
-                ],
+                builder: (_) => BookServiceScreen(categoryName: category.name),
               ),
-              child: Center(
+            );
+          }
+        },
+        child: Column(
+          children: [
+            Expanded(
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: colors.border),
+                ),
+                child: Center(
                   child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                          color: category.color.withOpacity(0.12),
-                          shape: BoxShape.circle),
-                      child: Icon(category.icon,
-                          size: 26, color: category.color))),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: category.color.withValues(alpha: 0.13),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      category.icon,
+                      size: 25,
+                      color: category.color,
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(category.name,
+            const SizedBox(height: 7),
+            Text(
+              category.name,
               style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white70 : Colors.black87),
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: colors.textPrimary,
+              ),
               textAlign: TextAlign.center,
               maxLines: 1,
-              overflow: TextOverflow.ellipsis),
-        ],
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -991,16 +1410,19 @@ class _ActiveBookingsSliver extends StatelessWidget {
     required String title,
     required double price,
   }) onPayOnline;
+  final VoidCallback onOpenHistory;
 
   const _ActiveBookingsSliver({
     required this.userId,
     required this.processingPaymentJobId,
     required this.onPayOnline,
+    required this.onOpenHistory,
   });
 
   @override
   Widget build(BuildContext context) {
     if (userId == null) return const SliverToBoxAdapter(child: SizedBox());
+
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance
           .collection('serviceRequests')
@@ -1008,18 +1430,32 @@ class _ActiveBookingsSliver extends StatelessWidget {
           .orderBy('createdAt', descending: true)
           .snapshots(),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting)
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
           return const SliverToBoxAdapter(
-              child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Center(child: CircularProgressIndicator())));
-        if (snapshot.hasError)
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                children: [
+                  BookingSkeletonCard(),
+                  BookingSkeletonCard(),
+                ],
+              ),
+            ),
+          );
+        }
+        if (snapshot.hasError) {
           return const SliverToBoxAdapter(
-              child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: _EmptyStateCard(
-                      icon: Icons.error_outline_rounded,
-                      message: 'Could not load bookings')));
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: _EmptyStateCard(
+                icon: Icons.error_outline_rounded,
+                message: 'Could not load bookings right now.',
+              ),
+            ),
+          );
+        }
+
         final allDocs = snapshot.data?.docs ?? [];
         final docs = allDocs.where((doc) {
           final status = (doc.data() as Map)['status'] ?? 'pending';
@@ -1033,12 +1469,15 @@ class _ActiveBookingsSliver extends StatelessWidget {
               child: _EmptyStateCard(
                 icon: Icons.calendar_today_outlined,
                 message: allDocs.isEmpty
-                    ? 'No bookings yet. Book your first service!'
-                    : 'No active bookings right now. Tap History to view past jobs.',
+                    ? 'No bookings yet. Tap any category above to book!'
+                    : 'No active bookings right now.',
+                actionLabel: allDocs.isNotEmpty ? 'View past bookings' : null,
+                onAction: allDocs.isNotEmpty ? onOpenHistory : null,
               ),
             ),
           );
         }
+
         return SliverList(
           delegate: SliverChildBuilderDelegate(
             (context, index) {
@@ -1071,28 +1510,55 @@ class _ActiveBookingsSliver extends StatelessWidget {
 class _EmptyStateCard extends StatelessWidget {
   final IconData icon;
   final String message;
-  const _EmptyStateCard({required this.icon, required this.message});
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  const _EmptyStateCard({
+    required this.icon,
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = ServiceSphereColors.of(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.all(28),
       decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-              color: isDark
-                  ? Colors.white.withOpacity(0.05)
-                  : Colors.grey.shade100)),
-      child: Column(children: [
-        Icon(icon, size: 44, color: Colors.grey[300]),
-        const SizedBox(height: 12),
-        Text(message,
-            style: TextStyle(color: Colors.grey[500], fontSize: 14),
-            textAlign: TextAlign.center)
-      ]),
+        color: c.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: c.border),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 40, color: c.textMuted),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            style: TextStyle(
+              color: c.textSecondary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          if (actionLabel != null && onAction != null) ...[
+            const SizedBox(height: 10),
+            TextButton(
+              onPressed: onAction,
+              child: Text(
+                actionLabel!,
+                style: TextStyle(
+                  color: c.primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

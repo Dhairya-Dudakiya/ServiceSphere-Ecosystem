@@ -1,10 +1,17 @@
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:servicespherehq/core/theme/app_theme.dart';
+import 'package:servicespherehq/core/widgets/hq_ui.dart';
 
 class CategoriesScreen extends StatefulWidget {
   final VoidCallback? onBack;
+  final bool embedded;
 
-  const CategoriesScreen({super.key, this.onBack});
+  const CategoriesScreen({
+    super.key,
+    this.onBack,
+    this.embedded = false,
+  });
 
   @override
   State<CategoriesScreen> createState() => _CategoriesScreenState();
@@ -42,9 +49,12 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   };
 
   Future<void> _addCategory() async {
+    final c = AdminColors.of(context);
     final result = await showDialog<({String name, int iconCode, int color})>(
       context: context,
-      builder: (_) => const _AddCategoryDialog(
+      builder: (_) => const _CategoryFormDialog(
+        title: 'New Category',
+        submitLabel: 'Add Category',
         iconOptions: _iconOptions,
         colorOptions: _colorOptions,
       ),
@@ -62,7 +72,46 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error adding category: $e'),
-            backgroundColor: Colors.red,
+            backgroundColor: c.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _editCategory(
+    DocumentReference ref,
+    String currentName,
+    IconData currentIcon,
+    Color currentColor,
+  ) async {
+    final c = AdminColors.of(context);
+    final result = await showDialog<({String name, int iconCode, int color})>(
+      context: context,
+      builder: (_) => _CategoryFormDialog(
+        title: 'Edit Category',
+        submitLabel: 'Save Changes',
+        initialName: currentName,
+        initialIcon: currentIcon,
+        initialColor: currentColor,
+        iconOptions: _iconOptions,
+        colorOptions: _colorOptions,
+      ),
+    );
+    if (result == null) return;
+
+    try {
+      await ref.update({
+        'name': result.name,
+        'iconCode': result.iconCode,
+        'color': result.color,
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error updating category: $e'),
+            backgroundColor: c.red,
           ),
         );
       }
@@ -70,21 +119,29 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   }
 
   Future<void> _confirmDelete(DocumentReference ref, String name) async {
+    final c = AdminColors.of(context);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: const Text('Delete Category?'),
-        content: Text('Remove "$name" from the platform categories?'),
+        title: Text(
+          'Delete Category?',
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
+        ),
+        content: Text(
+          'Remove "$name" from the platform categories?',
+          style: TextStyle(color: c.textSecondary),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(backgroundColor: c.red),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+            child: const Text('Delete'),
           ),
         ],
       ),
@@ -96,216 +153,256 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9);
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final c = AdminColors.of(context);
 
-    return Scaffold(
-      backgroundColor: bgColor,
+    final body = Scaffold(
+      backgroundColor: c.bg,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _addCategory,
-        backgroundColor: isDark ? Colors.blueAccent : const Color(0xFF0F172A),
-        elevation: 4,
-        icon: const Icon(Icons.add_rounded, color: Colors.white),
+        backgroundColor: c.primary,
+        foregroundColor: c.isDark ? const Color(0xFF0B0E14) : Colors.white,
+        elevation: 2,
+        icon: const Icon(Icons.add_rounded),
         label: const Text(
-          "New Category",
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          'New Category',
+          style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance.collection('categories').snapshots(),
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return const Center(
-              child: CircularProgressIndicator(color: Color(0xFF0F172A)),
-            );
-          }
+      body: Column(
+        children: [
+          if (!widget.embedded)
+            HqPageHeader(
+              title: 'Service Catalog',
+              subtitle: 'Manage active categories synced with Customer app',
+              onBack: widget.onBack ?? () => Navigator.of(context).maybePop(),
+            ),
+          Expanded(
+            child: StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('categories')
+                  .snapshots(),
+              builder: (context, catSnap) {
+                if (!catSnap.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
 
-          final docs = snapshot.data!.docs;
-
-          return CustomScrollView(
-            slivers: [
-              SliverAppBar(
-                expandedHeight: 120.0,
-                floating: true,
-                pinned: true,
-                backgroundColor: const Color(0xFF0F172A),
-                iconTheme: const IconThemeData(color: Colors.white),
-                leading: IconButton(
-                  icon: const Icon(
-                    Icons.arrow_back_ios_new_rounded,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                  onPressed: () {
-                    if (widget.onBack != null) {
-                      widget.onBack!();
-                    } else if (Navigator.of(context).canPop()) {
-                      Navigator.of(context).pop();
+                return StreamBuilder<QuerySnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .collection('serviceRequests')
+                      .snapshots(),
+                  builder: (context, jobSnap) {
+                    final Map<String, int> jobCounts = {};
+                    for (final jDoc in (jobSnap.data?.docs ?? const [])) {
+                      final cat =
+                          ((jDoc.data() as Map<String, dynamic>)['category'] ??
+                                  '')
+                              .toString()
+                              .trim()
+                              .toLowerCase();
+                      if (cat.isNotEmpty) {
+                        jobCounts[cat] = (jobCounts[cat] ?? 0) + 1;
+                      }
                     }
-                  },
-                ),
-                flexibleSpace: const FlexibleSpaceBar(
-                  titlePadding: EdgeInsets.only(left: 60, bottom: 16),
-                  title: Text(
-                    "Platform Offerings",
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  background: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (docs.isEmpty)
-                SliverFillRemaining(
-                  child: Center(
-                    child: Text(
-                      "No categories found. Tap + to add one.",
-                      style: TextStyle(
-                        color: Colors.grey.shade500,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.all(16),
-                  sliver: SliverGrid(
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          crossAxisSpacing: 16,
-                          mainAxisSpacing: 16,
-                          childAspectRatio: 1.2,
-                        ),
-                    delegate: SliverChildBuilderDelegate((context, index) {
-                      final data = docs[index].data() as Map<String, dynamic>;
-                      final Color catColor = Color(
-                        (data['color'] as num?)?.toInt() ?? 0xFF2196F3,
-                      );
-                      final int? iconCode =
-                          (data['iconCode'] as num?)?.toInt();
-                      final IconData catIcon =
-                          (iconCode != null ? _iconMap[iconCode] : null) ??
-                          Icons.home_repair_service_rounded;
-                      final String name = (data['name'] ?? 'Service').toString();
 
-                      return Container(
-                        decoration: BoxDecoration(
-                          color: cardColor,
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: isDark ? 0.3 : 0.02,
-                              ),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Stack(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.all(16.0),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: catColor.withValues(alpha: 0.12),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      catIcon,
-                                      color: catColor,
-                                      size: 28,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Text(
-                                    name,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 15,
-                                      color: textColor,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Positioned(
-                              top: 4,
-                              right: 4,
-                              child: IconButton(
-                                icon: const Icon(
-                                  Icons.delete_outline_rounded,
-                                  color: Colors.redAccent,
-                                  size: 20,
-                                ),
-                                onPressed: () => _confirmDelete(
-                                  docs[index].reference,
-                                  name,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                    final docs = catSnap.data!.docs;
+                    if (docs.isEmpty) {
+                      return const HqEmptyState(
+                        icon: Icons.category_outlined,
+                        title: 'No categories added yet',
+                        subtitle:
+                            'Tap "New Category" below to publish your first service offering.',
                       );
-                    }, childCount: docs.length),
-                  ),
-                ),
-              const SliverToBoxAdapter(
-                child: SizedBox(height: 80),
-              ),
-            ],
-          );
-        },
+                    }
+
+                    return LayoutBuilder(
+                      builder: (context, constraints) {
+                        final int cols = constraints.maxWidth >= 900
+                            ? 4
+                            : (constraints.maxWidth >= 600 ? 3 : 2);
+                        final double textScale = MediaQuery.textScalerOf(context)
+                            .scale(1.0)
+                            .clamp(1.0, 1.35);
+                        return GridView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 92),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: cols,
+                                crossAxisSpacing: 12,
+                                mainAxisSpacing: 12,
+                                mainAxisExtent: 146.0 * textScale,
+                              ),
+                          itemCount: docs.length,
+                          itemBuilder: (context, index) {
+                            final doc = docs[index];
+                            final data = doc.data() as Map<String, dynamic>;
+                            final Color catColor = Color(
+                              (data['color'] as num?)?.toInt() ?? 0xFF2196F3,
+                            );
+                            final int? iconCode =
+                                (data['iconCode'] as num?)?.toInt();
+                            final IconData catIcon =
+                                (iconCode != null ? _iconMap[iconCode] : null) ??
+                                Icons.home_repair_service_rounded;
+                            final String name =
+                                (data['name'] ?? 'Service').toString();
+                            final int count =
+                                jobCounts[name.trim().toLowerCase()] ?? 0;
+
+                            return Material(
+                              color: c.surface,
+                              borderRadius: BorderRadius.circular(18),
+                              child: InkWell(
+                                onTap: () => _editCategory(
+                                  doc.reference,
+                                  name,
+                                  catIcon,
+                                  catColor,
+                                ),
+                                borderRadius: BorderRadius.circular(18),
+                                child: Container(
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(color: c.border),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.all(10),
+                                            decoration: BoxDecoration(
+                                              color: catColor.withValues(
+                                                alpha: 0.14,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                            ),
+                                            child: Icon(
+                                              catIcon,
+                                              color: catColor,
+                                              size: 24,
+                                            ),
+                                          ),
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              InkWell(
+                                                onTap: () => _editCategory(
+                                                  doc.reference,
+                                                  name,
+                                                  catIcon,
+                                                  catColor,
+                                                ),
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.all(4),
+                                                  child: Icon(
+                                                    Icons.edit_outlined,
+                                                    color: c.textMuted,
+                                                    size: 17,
+                                                  ),
+                                                ),
+                                              ),
+                                              InkWell(
+                                                onTap: () => _confirmDelete(
+                                                  doc.reference,
+                                                  name,
+                                                ),
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.all(4),
+                                                  child: Icon(
+                                                    Icons.delete_outline_rounded,
+                                                    color: c.red,
+                                                    size: 18,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                      const Spacer(),
+                                      Text(
+                                        name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 15,
+                                          color: c.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '$count bookings logged',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: c.textSecondary,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
+
+    return body;
   }
 }
 
-
-class _AddCategoryDialog extends StatefulWidget {
+class _CategoryFormDialog extends StatefulWidget {
+  final String title;
+  final String submitLabel;
+  final String? initialName;
+  final IconData? initialIcon;
+  final Color? initialColor;
   final List<IconData> iconOptions;
   final List<Color> colorOptions;
 
-  const _AddCategoryDialog({
+  const _CategoryFormDialog({
+    required this.title,
+    required this.submitLabel,
     required this.iconOptions,
     required this.colorOptions,
+    this.initialName,
+    this.initialIcon,
+    this.initialColor,
   });
 
   @override
-  State<_AddCategoryDialog> createState() => _AddCategoryDialogState();
+  State<_CategoryFormDialog> createState() => _CategoryFormDialogState();
 }
 
-class _AddCategoryDialogState extends State<_AddCategoryDialog> {
-  final TextEditingController _controller = TextEditingController();
+class _CategoryFormDialogState extends State<_CategoryFormDialog> {
+  late final TextEditingController _controller;
   late IconData _selectedIcon;
   late Color _selectedColor;
 
   @override
   void initState() {
     super.initState();
-    _selectedIcon = widget.iconOptions.first;
-    _selectedColor = widget.colorOptions.first;
+    _controller = TextEditingController(text: widget.initialName ?? '');
+    _selectedIcon = widget.initialIcon ?? widget.iconOptions.first;
+    _selectedColor = widget.initialColor ?? widget.colorOptions.first;
   }
 
   @override
@@ -316,16 +413,14 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = isDark ? Colors.white : const Color(0xFF0F172A);
+    final c = AdminColors.of(context);
 
     return AlertDialog(
-      backgroundColor: cardColor,
+      backgroundColor: c.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       title: Text(
-        "New Category",
-        style: TextStyle(fontWeight: FontWeight.w800, color: textColor),
+        widget.title,
+        style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
       ),
       content: SingleChildScrollView(
         child: Column(
@@ -335,26 +430,20 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
             TextField(
               controller: _controller,
               autofocus: true,
-              style: TextStyle(color: textColor),
+              style: TextStyle(color: c.textPrimary),
               decoration: InputDecoration(
-                labelText: "Service Name",
-                labelStyle: const TextStyle(color: Color(0xFF64748B)),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(color: _selectedColor, width: 2),
-                ),
+                labelText: 'Service Name',
+                filled: true,
+                fillColor: c.surfaceElevated,
               ),
             ),
             const SizedBox(height: 16),
             Text(
-              "Pick Icon",
+              'Pick Icon',
               style: TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 12,
-                color: textColor,
+                color: c.textPrimary,
               ),
             ),
             const SizedBox(height: 8),
@@ -362,7 +451,7 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
               spacing: 8,
               runSpacing: 8,
               children: widget.iconOptions.map((icon) {
-                final isChosen = icon == _selectedIcon;
+                final isChosen = icon.codePoint == _selectedIcon.codePoint;
                 return GestureDetector(
                   onTap: () => setState(() => _selectedIcon = icon),
                   child: Container(
@@ -370,17 +459,17 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
                     decoration: BoxDecoration(
                       color: isChosen
                           ? _selectedColor.withValues(alpha: 0.2)
-                          : Colors.grey.withValues(alpha: 0.1),
+                          : c.surfaceElevated,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: isChosen ? _selectedColor : Colors.transparent,
+                        color: isChosen ? _selectedColor : c.border,
                         width: 1.5,
                       ),
                     ),
                     child: Icon(
                       icon,
                       size: 20,
-                      color: isChosen ? _selectedColor : Colors.grey,
+                      color: isChosen ? _selectedColor : c.textSecondary,
                     ),
                   ),
                 );
@@ -388,11 +477,11 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
             ),
             const SizedBox(height: 16),
             Text(
-              "Pick Color",
+              'Pick Accent Color',
               style: TextStyle(
                 fontWeight: FontWeight.w700,
                 fontSize: 12,
-                color: textColor,
+                color: c.textPrimary,
               ),
             ),
             const SizedBox(height: 8),
@@ -410,7 +499,7 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
                       color: color,
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: isChosen ? textColor : Colors.transparent,
+                        color: isChosen ? c.textPrimary : Colors.transparent,
                         width: 2.5,
                       ),
                     ),
@@ -427,13 +516,7 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text(
-            "Cancel",
-            style: TextStyle(
-              color: Color(0xFF64748B),
-              fontWeight: FontWeight.bold,
-            ),
-          ),
+          child: const Text('Cancel'),
         ),
         ElevatedButton(
           onPressed: () {
@@ -448,12 +531,8 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
           style: ElevatedButton.styleFrom(
             backgroundColor: _selectedColor,
             foregroundColor: Colors.white,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
           ),
-          child: const Text("Add Category"),
+          child: Text(widget.submitLabel),
         ),
       ],
     );

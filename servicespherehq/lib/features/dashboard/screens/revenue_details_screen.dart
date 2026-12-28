@@ -1,272 +1,275 @@
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:servicespherehq/core/theme/app_theme.dart';
+import 'package:servicespherehq/core/widgets/hq_ui.dart';
+import 'package:servicespherehq/features/job/widgets/job_inspector_sheet.dart';
 
 class RevenueDetailsScreen extends StatelessWidget {
-  const RevenueDetailsScreen({super.key});
+  final bool embedded;
+  final VoidCallback? onBack;
+
+  const RevenueDetailsScreen({
+    super.key,
+    this.embedded = false,
+    this.onBack,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9), // Slate Background
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('serviceRequests')
-            .where('status', isEqualTo: 'completed')
-            .orderBy('completedAt', descending: true)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-              child: CircularProgressIndicator(color: Color(0xFF0F172A)),
-            );
-          }
+    final c = AdminColors.of(context);
 
-          final docs = snapshot.data?.docs ?? [];
+    final body = StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('serviceRequests')
+          .where('status', isEqualTo: 'completed')
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
 
-          double totalRevenue = 0;
-          for (var doc in docs) {
-            final data = doc.data() as Map<String, dynamic>;
-            final price = (data['price'] ?? 0).toDouble();
-            totalRevenue += (price * 0.10);
-          }
+        final docs = List<QueryDocumentSnapshot>.from(
+          snapshot.data?.docs ?? [],
+        );
+        docs.sort((a, b) {
+          final aMs =
+              parseHqTimestamp(
+                (a.data() as Map<String, dynamic>)['completedAt'] ??
+                    (a.data() as Map<String, dynamic>)['createdAt'],
+              )?.millisecondsSinceEpoch ??
+              0;
+          final bMs =
+              parseHqTimestamp(
+                (b.data() as Map<String, dynamic>)['completedAt'] ??
+                    (b.data() as Map<String, dynamic>)['createdAt'],
+              )?.millisecondsSinceEpoch ??
+              0;
+          return bMs.compareTo(aMs);
+        });
 
-          return CustomScrollView(
-            slivers: [
-              // --- FINTECH HERO HEADER ---
-              SliverAppBar(
-                expandedHeight: 280.0,
-                pinned: true,
-                backgroundColor: const Color(0xFF0F172A),
-                iconTheme: const IconThemeData(color: Colors.white),
-                title: const Text(
-                  "Revenue Ledger",
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                flexibleSpace: FlexibleSpaceBar(
-                  background: Container(
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                      ),
-                    ),
-                    child: SafeArea(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const SizedBox(height: 40),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withOpacity(0.1),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Text(
-                              "TOTAL PLATFORM NET",
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.5,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          TweenAnimationBuilder<double>(
-                            tween: Tween<double>(begin: 0, end: totalRevenue),
-                            duration: const Duration(milliseconds: 1200),
-                            curve: Curves.easeOutCubic,
-                            builder: (context, value, child) {
-                              return Text(
-                                "₹ ${NumberFormat('#,##0').format(value)}",
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 48,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: -1.5,
-                                ),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            "${docs.length} Completed Transactions",
-                            style: const TextStyle(
-                              color: Colors.white54,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+        double totalCommission = 0;
+        double grossGmv = 0;
+        for (final doc in docs) {
+          final d = doc.data() as Map<String, dynamic>;
+          final double price = (d['price'] as num?)?.toDouble() ?? 0.0;
+          grossGmv += price;
+          totalCommission += price * 0.10;
+        }
+
+        return Column(
+          children: [
+            if (!embedded)
+              HqPageHeader(
+                title: 'Revenue Ledger',
+                subtitle: '${docs.length} completed bookings • 10% platform fee',
+                onBack: onBack ?? () => Navigator.of(context).maybePop(),
               ),
-
-              // --- TRANSACTION LIST ---
-              if (docs.isEmpty)
-                SliverFillRemaining(
-                  child: Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(24),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.05),
-                                blurRadius: 20,
+            Expanded(
+              child: docs.isEmpty
+                  ? HqEmptyState(
+                      icon: Icons.receipt_long_rounded,
+                      title: 'No revenue generated yet',
+                      subtitle:
+                          'Completed service transactions and 10% commission splits will log here.',
+                      accent: c.emerald,
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+                      itemCount: docs.length + 1,
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 16),
+                            padding: const EdgeInsets.all(18),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(20),
+                              gradient: const LinearGradient(
+                                colors: [Color(0xFF0F172A), Color(0xFF1E3A8A)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
                               ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.receipt_long_rounded,
-                            size: 48,
-                            color: Color(0xFFCBD5E1),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          "No revenue generated yet",
-                          style: TextStyle(
-                            color: Color(0xFF64748B),
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'NET PLATFORM COMMISSION',
+                                        style: TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.7,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        formatHqCurrency(
+                                          totalCommission,
+                                          withSpace: true,
+                                        ),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 28,
+                                          fontWeight: FontWeight.w900,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Gross GMV ${formatHqCurrency(grossGmv)} across ${docs.length} orders',
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: const Icon(
+                                    Icons.trending_up_rounded,
+                                    color: Colors.white,
+                                    size: 26,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+
+                        final doc = docs[index - 1];
+                        final data = doc.data() as Map<String, dynamic>;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _RevenueEntryCard(jobId: doc.id, data: data),
+                        );
+                      },
                     ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 24,
-                  ),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate((context, index) {
-                      final data = docs[index].data() as Map<String, dynamic>;
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 12.0),
-                        child: _RevenueCard(data: data),
-                      );
-                    }, childCount: docs.length),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+            ),
+          ],
+        );
+      },
     );
+
+    if (embedded) return Container(color: c.bg, child: body);
+    return Scaffold(backgroundColor: c.bg, body: body);
   }
 }
 
-class _RevenueCard extends StatelessWidget {
+class _RevenueEntryCard extends StatelessWidget {
+  final String jobId;
   final Map<String, dynamic> data;
 
-  const _RevenueCard({required this.data});
+  const _RevenueEntryCard({required this.jobId, required this.data});
 
   @override
   Widget build(BuildContext context) {
-    final String title = data['title'] ?? 'Service';
-    final String agentName = data['agentName'] ?? 'Unknown Agent';
-    final double jobPrice = (data['price'] ?? 0).toDouble();
+    final c = AdminColors.of(context);
+    final String title = (data['title'] ?? 'Service').toString();
+    final String agentName = (data['agentName'] ?? 'Partner').toString();
+    final double jobPrice = (data['price'] as num?)?.toDouble() ?? 0.0;
     final double commission = jobPrice * 0.10;
-
-    final Timestamp? completedAt = data['completedAt'];
+    final DateTime? completedAt =
+        parseHqTimestamp(data['completedAt'] ?? data['createdAt']);
     final String dateStr = completedAt != null
-        ? DateFormat('MMM d • h:mm a').format(completedAt.toDate())
+        ? DateFormat('MMM d • h:mm a').format(completedAt)
         : 'Unknown';
 
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.02),
-            blurRadius: 15,
-            offset: const Offset(0, 8),
+    return Material(
+      color: c.surface,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: () => showJobInspectorSheet(
+          context,
+          jobId: jobId,
+          initialData: data,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: c.border),
           ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: const Color(0xFF10B981).withOpacity(0.1),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: const Icon(
-              Icons.call_received_rounded,
-              color: Color(0xFF10B981),
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  agentName,
-                  style: const TextStyle(
-                    color: Color(0xFF64748B),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
+          child: Row(
             children: [
-              Text(
-                "+ ₹${commission.toStringAsFixed(0)}",
-                style: const TextStyle(
-                  color: Color(0xFF10B981),
-                  fontWeight: FontWeight.w900,
-                  fontSize: 18,
-                  letterSpacing: -0.5,
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: c.emerald.withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  Icons.call_received_rounded,
+                  color: c.emerald,
+                  size: 20,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                dateStr,
-                style: const TextStyle(
-                  color: Color(0xFF94A3B8),
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14.5,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '$agentName • $dateStr',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: c.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
                 ),
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '+ ${formatHqCurrency(commission)}',
+                    style: TextStyle(
+                      color: c.emerald,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15.5,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '10% of ${formatHqCurrency(jobPrice)}',
+                    style: TextStyle(
+                      color: c.textMuted,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

@@ -31,18 +31,22 @@ flutter:
   uses-material-design: true
   assets:
     - lib/assets/images/icon.png
+    - lib/assets/images/logo.png
 
 # --- LAUNCHER CONFIG (MUST BE AT THE LEFT EDGE) ---
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
+  remove_alpha_ios: true
   image_path: "lib/assets/images/icon.png"
+  adaptive_icon_background: "#101219"
+  adaptive_icon_foreground: "lib/assets/images/icon_foreground.png"
   min_sdk_android: 21
   web:
     generate: true
     image_path: "lib/assets/images/icon.png"
-    background_color: "#ffffff"
-    theme_color: "#ffffff"
+    background_color: "#101219"
+    theme_color: "#4F46E5"
   windows:
     generate: true
     image_path: "lib/assets/images/icon.png"

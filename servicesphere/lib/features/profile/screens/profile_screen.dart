@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:servicesphere/core/theme/app_theme.dart';
 import 'package:servicesphere/features/auth/services/auth_services.dart';
 import 'package:servicesphere/features/profile/services/profile_service.dart';
 
@@ -14,7 +15,9 @@ import 'package:servicesphere/features/home/screens/agent_list_screen.dart';
 import 'package:servicesphere/features/auth/screens/login_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  final bool showBackButton;
+
+  const ProfileScreen({super.key, this.showBackButton = true});
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -100,12 +103,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = ServiceSphereColors.of(context);
+    final isDark = c.isDark;
 
-    // User App Colors
-    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF5F6FA);
-    final cardColor = isDark ? const Color(0xFF2A2A2A) : Colors.white;
-    final textColor = isDark ? Colors.white : Colors.black87;
+    final bgColor = c.bg;
+    final cardColor = c.surface;
+    final textColor = c.textPrimary;
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -128,22 +131,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
           return CustomScrollView(
             slivers: [
               SliverAppBar(
+                automaticallyImplyLeading: widget.showBackButton,
                 expandedHeight: 220.0,
                 pinned: true,
-                backgroundColor:
-                    isDark ? const Color(0xFF1E1E1E) : Colors.white,
+                backgroundColor: c.surface,
                 elevation: 0,
                 iconTheme: IconThemeData(color: textColor),
                 flexibleSpace: FlexibleSpaceBar(
                   background: Container(
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+                      color: c.surface,
                       border: Border(
-                          bottom: BorderSide(
-                              color: isDark
-                                  ? Colors.white10
-                                  : const Color(0xFFF1F5F9),
-                              width: 1)),
+                        bottom: BorderSide(color: c.border, width: 1),
+                      ),
                     ),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,

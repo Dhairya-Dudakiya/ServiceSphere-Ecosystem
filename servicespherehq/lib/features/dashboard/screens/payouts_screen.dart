@@ -1,46 +1,48 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
+import 'package:servicespherehq/core/theme/app_theme.dart';
+import 'package:servicespherehq/core/widgets/hq_ui.dart';
 
 class PayoutsScreen extends StatelessWidget {
   final VoidCallback? onBack;
+  final bool embedded;
 
-  const PayoutsScreen({super.key, this.onBack});
-
-  void _handleBack(BuildContext context) {
-    if (onBack != null) {
-      onBack!();
-    } else if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
-    }
-  }
+  const PayoutsScreen({
+    super.key,
+    this.onBack,
+    this.embedded = false,
+  });
 
   // --- FUNCTION: APPROVE & MARK PAID ---
-  Future<void> _handleApprove(BuildContext context, String withdrawalId) async {
+  static Future<void> handleApprove(
+    BuildContext context,
+    String withdrawalId,
+  ) async {
+    final c = AdminColors.of(context);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
+        title: Text(
           'Confirm Payment',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
         ),
-        content: const Text(
-          'Have you successfully transferred the money to the agent via UPI or Bank Transfer?',
+        content: Text(
+          'Have you successfully transferred the money to the partner via UPI or Bank Transfer?',
+          style: TextStyle(color: c.textSecondary, height: 1.4),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+            child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
+            style: ElevatedButton.styleFrom(backgroundColor: c.emerald),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
-              'Yes, Mark Paid',
-              style: TextStyle(color: Colors.white),
-            ),
+            child: const Text('Yes, Mark Paid'),
           ),
         ],
       ),
@@ -57,7 +59,10 @@ class PayoutsScreen extends StatelessWidget {
           .doc(withdrawalId);
 
       await FirebaseFirestore.instance.runTransaction((transaction) async {
+        // Firestore requires all reads before any writes inside a transaction.
         final withdrawalSnap = await transaction.get(withdrawalRef);
+        final txSnap = await transaction.get(txRef);
+
         if (!withdrawalSnap.exists) {
           throw Exception('Withdrawal request not found.');
         }
@@ -70,7 +75,6 @@ class PayoutsScreen extends StatelessWidget {
           'processedAt': FieldValue.serverTimestamp(),
         });
 
-        final txSnap = await transaction.get(txRef);
         if (txSnap.exists) {
           transaction.update(txRef, {'status': 'completed'});
         }
@@ -78,51 +82,56 @@ class PayoutsScreen extends StatelessWidget {
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Payout marked as completed!'),
-            backgroundColor: Colors.green,
+          SnackBar(
+            content: const Text('Payout marked as completed!'),
+            backgroundColor: c.emerald,
+            behavior: SnackBarBehavior.floating,
           ),
         );
       }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: c.red,
+            behavior: SnackBarBehavior.floating,
+          ),
         );
       }
     }
   }
 
   // --- FUNCTION: REJECT & REFUND ---
-  Future<void> _handleReject(
+  static Future<void> handleReject(
     BuildContext context,
     String withdrawalId,
     String agentId,
     double amount,
   ) async {
+    final c = AdminColors.of(context);
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
+        title: Text(
           'Reject & Refund',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red),
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.red),
         ),
         content: Text(
-          'This will reject the payout and instantly refund ₹${NumberFormat('#,##0').format(amount)} back to the agent\'s in-app wallet. Continue?',
+          'This will reject the payout and instantly refund ${formatHqCurrency(amount)} back to the partner wallet. Continue?',
+          style: TextStyle(color: c.textSecondary, height: 1.4),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+            child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            style: ElevatedButton.styleFrom(backgroundColor: c.red),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
-              'Reject & Refund',
-              style: TextStyle(color: Colors.white),
-            ),
+            child: const Text('Reject & Refund'),
           ),
         ],
       ),
@@ -142,15 +151,17 @@ class PayoutsScreen extends StatelessWidget {
           .doc(withdrawalId);
 
       await FirebaseFirestore.instance.runTransaction((transaction) async {
+        // Firestore requires all reads before any writes inside a transaction.
         final withdrawalSnap = await transaction.get(withdrawalRef);
+        final agentSnapshot = await transaction.get(agentRef);
+        final txSnap = await transaction.get(txRef);
+
         if (!withdrawalSnap.exists) {
           throw Exception('Withdrawal request not found.');
         }
         if (withdrawalSnap.data()?['status'] != 'pending') {
           throw Exception('This payout request has already been processed.');
         }
-
-        final agentSnapshot = await transaction.get(agentRef);
         if (!agentSnapshot.exists) {
           throw Exception('Agent not found in database.');
         }
@@ -167,7 +178,6 @@ class PayoutsScreen extends StatelessWidget {
           'processedAt': FieldValue.serverTimestamp(),
         });
 
-        final txSnap = await transaction.get(txRef);
         if (txSnap.exists) {
           transaction.update(txRef, {'status': 'rejected'});
         }
@@ -175,16 +185,21 @@ class PayoutsScreen extends StatelessWidget {
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Request rejected and wallet refunded.'),
-            backgroundColor: Colors.orange,
+          SnackBar(
+            content: const Text('Request rejected and wallet refunded.'),
+            backgroundColor: c.amber,
+            behavior: SnackBarBehavior.floating,
           ),
         );
       }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: c.red,
+            behavior: SnackBarBehavior.floating,
+          ),
         );
       }
     }
@@ -192,81 +207,53 @@ class PayoutsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F7FC);
+    final c = AdminColors.of(context);
 
-    return DefaultTabController(
+    final content = DefaultTabController(
       length: 2,
-      child: Scaffold(
-        backgroundColor: bgColor,
-        appBar: AppBar(
-          leading: IconButton(
-            icon: const Icon(
-              Icons.arrow_back_ios_new_rounded,
-              color: Colors.white,
-              size: 20,
+      child: Column(
+        children: [
+          if (!embedded)
+            HqPageHeader(
+              title: 'Partner Payouts',
+              subtitle: 'Review withdrawal requests & transfer status',
+              onBack: onBack ?? () => Navigator.of(context).maybePop(),
+              bottom: TabBar(
+                labelColor: c.primary,
+                unselectedLabelColor: c.textSecondary,
+                indicatorColor: c.primary,
+                labelStyle: const TextStyle(fontWeight: FontWeight.w800),
+                tabs: const [
+                  Tab(text: 'Pending'),
+                  Tab(text: 'History'),
+                ],
+              ),
             ),
-            onPressed: () => _handleBack(context),
-          ),
-          title: const Text(
-            'Agent Payouts',
-            style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.5),
-          ),
-          backgroundColor: isDark
-              ? const Color(0xFF0F172A)
-              : Colors.green.shade600,
-          elevation: 0,
-          foregroundColor: Colors.white,
-          bottom: const TabBar(
-            indicatorColor: Colors.white,
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.white70,
-            labelStyle: TextStyle(fontWeight: FontWeight.bold),
-            tabs: [
-              Tab(text: 'Pending'),
-              Tab(text: 'History'),
-            ],
-          ),
-        ),
-        body: TabBarView(
-          children: [
-            _PayoutsList(
-              isPendingTab: true,
-              onApprove: (id) => _handleApprove(context, id),
-              onReject: (id, agentId, amount) =>
-                  _handleReject(context, id, agentId, amount),
+          const Expanded(
+            child: TabBarView(
+              children: [
+                PayoutsListView(isPendingTab: true),
+                PayoutsListView(isPendingTab: false),
+              ],
             ),
-            const _PayoutsList(isPendingTab: false),
-          ],
-        ),
+          ),
+        ],
       ),
     );
+
+    if (embedded) return Container(color: c.bg, child: content);
+    return Scaffold(backgroundColor: c.bg, body: content);
   }
 }
 
-class _PayoutsList extends StatelessWidget {
+class PayoutsListView extends StatelessWidget {
   final bool isPendingTab;
-  final Future<void> Function(String withdrawalId)? onApprove;
-  final Future<void> Function(
-    String withdrawalId,
-    String agentId,
-    double amount,
-  )? onReject;
 
-  const _PayoutsList({
-    required this.isPendingTab,
-    this.onApprove,
-    this.onReject,
-  });
+  const PayoutsListView({super.key, required this.isPendingTab});
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
-    final subTextColor =
-        isDark ? Colors.grey[400]! : const Color(0xFF64748B);
+    final c = AdminColors.of(context);
 
     final Query query = isPendingTab
         ? FirebaseFirestore.instance
@@ -279,20 +266,16 @@ class _PayoutsList extends StatelessWidget {
     return StreamBuilder<QuerySnapshot>(
       stream: query.snapshots(),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return Center(
-            child: CircularProgressIndicator(
-              color: isDark ? Colors.blueAccent : Colors.green,
-            ),
-          );
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
         }
 
         if (snapshot.hasError) {
-          return Center(
-            child: Text(
-              'Error loading requests',
-              style: TextStyle(color: textColor),
-            ),
+          return const HqEmptyState(
+            icon: Icons.error_outline_rounded,
+            title: 'Could not load payouts',
+            subtitle: 'Check connection and permissions, then retry.',
           );
         }
 
@@ -303,379 +286,63 @@ class _PayoutsList extends StatelessWidget {
         requests.sort((a, b) {
           final aData = a.data() as Map<String, dynamic>;
           final bData = b.data() as Map<String, dynamic>;
-          final aTs =
-              (aData['processedAt'] ??
-                      aData['requestedAt'] ??
-                      aData['timestamp'])
-                  as Timestamp?;
-          final bTs =
-              (bData['processedAt'] ??
-                      bData['requestedAt'] ??
-                      bData['timestamp'])
-                  as Timestamp?;
-          final aMs = aTs?.millisecondsSinceEpoch ?? 0;
-          final bMs = bTs?.millisecondsSinceEpoch ?? 0;
-          return bMs.compareTo(aMs);
+          final aTs = parseHqTimestamp(
+            aData['processedAt'] ?? aData['requestedAt'] ?? aData['timestamp'],
+          );
+          final bTs = parseHqTimestamp(
+            bData['processedAt'] ?? bData['requestedAt'] ?? bData['timestamp'],
+          );
+          return (bTs?.millisecondsSinceEpoch ?? 0).compareTo(
+            aTs?.millisecondsSinceEpoch ?? 0,
+          );
         });
 
         if (requests.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  isPendingTab
-                      ? Icons.account_balance_wallet_outlined
-                      : Icons.history_rounded,
-                  size: 64,
-                  color: isDark ? Colors.white24 : Colors.grey.shade400,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  isPendingTab
-                      ? 'No pending withdrawal requests.'
-                      : 'No processed payout history yet.',
-                  style: TextStyle(
-                    color: subTextColor,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
+          return HqEmptyState(
+            icon: isPendingTab
+                ? Icons.account_balance_wallet_outlined
+                : Icons.history_rounded,
+            title: isPendingTab
+                ? 'No pending payouts'
+                : 'No processed payouts yet',
+            subtitle: isPendingTab
+                ? 'New partner withdrawal requests will appear here.'
+                : 'Approved and rejected payouts are logged here.',
+            accent: isPendingTab ? c.emerald : c.indigo,
           );
         }
 
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: requests.length,
-          itemBuilder: (context, index) {
-            final requestDoc = requests[index];
-            final requestData = requestDoc.data() as Map<String, dynamic>;
-            final agentId = (requestData['agentId'] ?? '').toString();
-            final amount = (requestData['amount'] ?? 0).toDouble();
-            final status = (requestData['status'] ?? 'pending').toString();
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance.collection('agents').snapshots(),
+          builder: (context, agentSnap) {
+            final Map<String, Map<String, dynamic>> agentMap = {
+              for (final aDoc in (agentSnap.data?.docs ?? const []))
+                aDoc.id: aDoc.data() as Map<String, dynamic>,
+            };
 
-            final Timestamp? displayTs =
-                (isPendingTab
-                        ? (requestData['requestedAt'] ??
-                              requestData['timestamp'])
-                        : (requestData['processedAt'] ??
-                              requestData['requestedAt'] ??
-                              requestData['timestamp']))
-                    as Timestamp?;
-            final String timeStr = displayTs != null
-                ? DateFormat('MMM d, h:mm a').format(displayTs.toDate())
-                : 'Just now';
+            return ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+              itemCount: requests.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 12),
+              itemBuilder: (context, index) {
+                final requestDoc = requests[index];
+                final requestData =
+                    requestDoc.data() as Map<String, dynamic>;
+                final agentId = (requestData['agentId'] ?? '').toString();
+                final agentData = agentMap[agentId] ?? <String, dynamic>{};
 
-            return FutureBuilder<DocumentSnapshot>(
-              future: FirebaseFirestore.instance
-                  .collection('agents')
-                  .doc(agentId)
-                  .get(),
-              builder: (context, agentSnapshot) {
-                if (agentSnapshot.connectionState == ConnectionState.waiting) {
-                  return Card(
-                    color: cardColor,
-                    margin: const EdgeInsets.only(bottom: 16.0),
-                    child: const Padding(
-                      padding: EdgeInsets.all(24.0),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  );
-                }
-
-                final agentData =
-                    (agentSnapshot.hasData && agentSnapshot.data!.exists)
-                    ? agentSnapshot.data!.data() as Map<String, dynamic>
-                    : <String, dynamic>{};
-                final agentName =
-                    (agentData['name'] ??
-                            requestData['agentName'] ??
-                            'Unknown Agent')
-                        .toString();
-                final currentBalance =
-                    (agentData['walletBalance'] ?? 0).toDouble();
-                final bankDetails =
-                    (requestData['bankDetails'] is Map
-                            ? Map<String, dynamic>.from(
-                                requestData['bankDetails'] as Map,
-                              )
-                            : (agentData['bankDetails'] is Map
-                                  ? Map<String, dynamic>.from(
-                                      agentData['bankDetails'] as Map,
-                                    )
-                                  : <String, dynamic>{}));
-
-                final resolvedUpi =
-                    (requestData['upiId'] ??
-                            agentData['upiId'] ??
-                            bankDetails['upiId'] ??
-                            '')
-                        .toString()
-                        .trim();
-                final bankSummary =
-                    (bankDetails['accountNumber']?.toString().isNotEmpty ??
-                        false)
-                    ? '${bankDetails['bankName'] ?? 'Bank'} • ${bankDetails['accountNumber']} (${bankDetails['ifscCode'] ?? ''})'
-                    : 'Not added';
-
-                final bool isCompleted = status == 'completed';
-                final bool isRejected = status == 'rejected';
-                final Color accentColor = isRejected
-                    ? Colors.redAccent
-                    : Colors.green;
-
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 16.0),
-                  decoration: BoxDecoration(
-                    color: cardColor,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(
-                          alpha: isDark ? 0.3 : 0.05,
-                        ),
-                        blurRadius: 15,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
-                  ),
-                  child: Theme(
-                    data: Theme.of(
-                      context,
-                    ).copyWith(dividerColor: Colors.transparent),
-                    child: ExpansionTile(
-                      tilePadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 8,
-                      ),
-                      leading: CircleAvatar(
-                        backgroundColor: accentColor.withValues(alpha: 0.15),
-                        radius: 24,
-                        child: Icon(
-                          isRejected
-                              ? Icons.replay_rounded
-                              : Icons.currency_rupee_rounded,
-                          color: accentColor,
-                        ),
-                      ),
-                      title: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              agentName,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                                color: textColor,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (!isPendingTab)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: accentColor.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                isCompleted ? 'PAID' : 'REJECTED',
-                                style: TextStyle(
-                                  color: accentColor,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const SizedBox(height: 4),
-                          Text(
-                            'Amount: ₹${NumberFormat('#,##0').format(amount)}',
-                            style: TextStyle(
-                              color: isRejected
-                                  ? Colors.redAccent
-                                  : (isDark
-                                        ? Colors.greenAccent
-                                        : Colors.green.shade700),
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            isPendingTab
-                                ? 'Requested • $timeStr'
-                                : '${isCompleted ? 'Paid' : 'Rejected'} • $timeStr',
-                            style: TextStyle(color: subTextColor, fontSize: 11),
-                          ),
-                        ],
-                      ),
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFF0F172A).withValues(alpha: 0.5)
-                                : Colors.grey.shade50,
-                            borderRadius: const BorderRadius.vertical(
-                              bottom: Radius.circular(20),
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    'UPI ID',
-                                    style: TextStyle(
-                                      color: subTextColor,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        resolvedUpi.isNotEmpty
-                                            ? resolvedUpi
-                                            : 'Not provided',
-                                        style: TextStyle(
-                                          color: textColor,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                      if (resolvedUpi.isNotEmpty) ...[
-                                        const SizedBox(width: 6),
-                                        InkWell(
-                                          onTap: () {
-                                            Clipboard.setData(
-                                              ClipboardData(text: resolvedUpi),
-                                            );
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              const SnackBar(
-                                                content: Text('UPI ID copied!'),
-                                                duration: Duration(seconds: 2),
-                                              ),
-                                            );
-                                          },
-                                          child: Icon(
-                                            Icons.copy_rounded,
-                                            size: 16,
-                                            color: isDark
-                                                ? Colors.blueAccent
-                                                : Colors.green.shade700,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              _buildDetailRow(
-                                'Bank',
-                                bankSummary,
-                                textColor,
-                                subTextColor,
-                              ),
-                              const SizedBox(height: 12),
-                              _buildDetailRow(
-                                'Phone',
-                                (agentData['phone'] ?? 'N/A').toString(),
-                                textColor,
-                                subTextColor,
-                              ),
-                              const SizedBox(height: 12),
-                              _buildDetailRow(
-                                'Current Wallet',
-                                '₹${NumberFormat('#,##0').format(currentBalance)}',
-                                textColor,
-                                subTextColor,
-                              ),
-                              if (isPendingTab &&
-                                  onReject != null &&
-                                  onApprove != null) ...[
-                                const SizedBox(height: 24),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: OutlinedButton(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: Colors.redAccent,
-                                          side: const BorderSide(
-                                            color: Colors.redAccent,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 14,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              12,
-                                            ),
-                                          ),
-                                        ),
-                                        onPressed: () => onReject!(
-                                          requestDoc.id,
-                                          agentId,
-                                          amount,
-                                        ),
-                                        child: const Text(
-                                          'Reject',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: ElevatedButton(
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.green,
-                                          foregroundColor: Colors.white,
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 14,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              12,
-                                            ),
-                                          ),
-                                          elevation: 0,
-                                        ),
-                                        onPressed: () =>
-                                            onApprove!(requestDoc.id),
-                                        child: const Text(
-                                          'Mark Paid',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                return _PayoutRequestCard(
+                  withdrawalId: requestDoc.id,
+                  isPendingTab: isPendingTab,
+                  requestData: requestData,
+                  agentData: agentData,
+                  onApprove: () =>
+                      PayoutsScreen.handleApprove(context, requestDoc.id),
+                  onReject: () => PayoutsScreen.handleReject(
+                    context,
+                    requestDoc.id,
+                    agentId,
+                    (requestData['amount'] as num?)?.toDouble() ?? 0.0,
                   ),
                 );
               },
@@ -685,20 +352,241 @@ class _PayoutsList extends StatelessWidget {
       },
     );
   }
+}
 
-  Widget _buildDetailRow(
-    String label,
-    String value,
-    Color textColor,
-    Color subTextColor,
-  ) {
+class _PayoutRequestCard extends StatelessWidget {
+  final String withdrawalId;
+  final bool isPendingTab;
+  final Map<String, dynamic> requestData;
+  final Map<String, dynamic> agentData;
+  final VoidCallback onApprove;
+  final VoidCallback onReject;
+
+  const _PayoutRequestCard({
+    required this.withdrawalId,
+    required this.isPendingTab,
+    required this.requestData,
+    required this.agentData,
+    required this.onApprove,
+    required this.onReject,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AdminColors.of(context);
+    final double amount = (requestData['amount'] as num?)?.toDouble() ?? 0.0;
+    final String status = (requestData['status'] ?? 'pending').toString();
+
+    final DateTime? displayDt = parseHqTimestamp(
+      isPendingTab
+          ? (requestData['requestedAt'] ?? requestData['timestamp'])
+          : (requestData['processedAt'] ??
+                requestData['requestedAt'] ??
+                requestData['timestamp']),
+    );
+    final String timeStr = displayDt != null
+        ? DateFormat('MMM d, h:mm a').format(displayDt)
+        : 'Just now';
+
+    final String agentName =
+        (agentData['name'] ?? requestData['agentName'] ?? 'Partner').toString();
+    final double currentBalance =
+        (agentData['walletBalance'] as num?)?.toDouble() ?? 0.0;
+
+    final bankDetails = (requestData['bankDetails'] is Map)
+        ? Map<String, dynamic>.from(requestData['bankDetails'] as Map)
+        : (agentData['bankDetails'] is Map
+              ? Map<String, dynamic>.from(agentData['bankDetails'] as Map)
+              : <String, dynamic>{});
+
+    final String resolvedUpi =
+        (requestData['upiId'] ??
+                agentData['upiId'] ??
+                bankDetails['upiId'] ??
+                '')
+            .toString()
+            .trim();
+    final String bankSummary =
+        (bankDetails['accountNumber']?.toString().isNotEmpty ?? false)
+        ? '${bankDetails['bankName'] ?? 'Bank'} • ${bankDetails['accountNumber']} (${bankDetails['ifscCode'] ?? ''})'
+        : 'Not added';
+
+    final bool isRejected = status == 'rejected';
+    final Color accentColor = isRejected ? c.red : c.emerald;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: c.border),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: CircleAvatar(
+            backgroundColor: accentColor.withValues(alpha: 0.14),
+            radius: 22,
+            child: Icon(
+              isRejected
+                  ? Icons.replay_rounded
+                  : Icons.currency_rupee_rounded,
+              color: accentColor,
+            ),
+          ),
+          title: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  agentName,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15.5,
+                    color: c.textPrimary,
+                  ),
+                ),
+              ),
+              if (!isPendingTab)
+                HqStatusBadge.forStatus(c, status, compact: true),
+            ],
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 4),
+              Text(
+                formatHqCurrency(amount),
+                style: TextStyle(
+                  color: accentColor,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14.5,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                isPendingTab
+                    ? 'Requested • $timeStr'
+                    : '${isRejected ? 'Rejected' : 'Paid'} • $timeStr',
+                style: TextStyle(color: c.textSecondary, fontSize: 11.5),
+              ),
+            ],
+          ),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: c.surfaceElevated,
+                borderRadius: const BorderRadius.vertical(
+                  bottom: Radius.circular(18),
+                ),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'UPI ID',
+                        style: TextStyle(
+                          color: c.textSecondary,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            resolvedUpi.isNotEmpty
+                                ? resolvedUpi
+                                : 'Not provided',
+                            style: TextStyle(
+                              color: c.textPrimary,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          if (resolvedUpi.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            InkWell(
+                              onTap: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: resolvedUpi),
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('UPI ID copied!'),
+                                    duration: Duration(seconds: 2),
+                                  ),
+                                );
+                              },
+                              child: Icon(
+                                Icons.copy_rounded,
+                                size: 16,
+                                color: c.accentBlue,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  _kvRow(c, 'Bank', bankSummary),
+                  const SizedBox(height: 10),
+                  _kvRow(
+                    c,
+                    'Phone',
+                    (agentData['phone'] ?? 'N/A').toString(),
+                  ),
+                  const SizedBox(height: 10),
+                  _kvRow(c, 'Current Wallet', formatHqCurrency(currentBalance)),
+                  if (isPendingTab) ...[
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: onReject,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: c.red,
+                              side: BorderSide(color: c.red),
+                            ),
+                            child: const Text('Reject & Refund'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: onApprove,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: c.emerald,
+                              foregroundColor: Colors.white,
+                            ),
+                            child: const Text('Mark Paid'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _kvRow(AdminColors c, String label, String value) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(
           label,
           style: TextStyle(
-            color: subTextColor,
+            color: c.textSecondary,
             fontWeight: FontWeight.w600,
             fontSize: 13,
           ),
@@ -709,9 +597,9 @@ class _PayoutsList extends StatelessWidget {
             value,
             textAlign: TextAlign.end,
             style: TextStyle(
-              color: textColor,
-              fontWeight: FontWeight.bold,
-              fontSize: 14,
+              color: c.textPrimary,
+              fontWeight: FontWeight.w700,
+              fontSize: 13.5,
             ),
           ),
         ),

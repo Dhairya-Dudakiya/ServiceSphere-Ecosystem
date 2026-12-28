@@ -1,9 +1,23 @@
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:servicespherehq/core/theme/app_theme.dart';
+import 'package:servicespherehq/core/widgets/hq_ui.dart';
+import 'package:servicespherehq/features/job/widgets/job_inspector_sheet.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+enum _PartnerFilter { all, verified, unverified, negativeWallet }
+
 class AllAgentsScreen extends StatefulWidget {
-  const AllAgentsScreen({super.key});
+  final bool embedded;
+  final VoidCallback? onBack;
+
+  const AllAgentsScreen({
+    super.key,
+    this.embedded = false,
+    this.onBack,
+  });
 
   @override
   State<AllAgentsScreen> createState() => _AllAgentsScreenState();
@@ -11,7 +25,8 @@ class AllAgentsScreen extends StatefulWidget {
 
 class _AllAgentsScreenState extends State<AllAgentsScreen> {
   final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = "";
+  String _searchQuery = '';
+  _PartnerFilter _filter = _PartnerFilter.all;
 
   @override
   void dispose() {
@@ -21,569 +36,974 @@ class _AllAgentsScreenState extends State<AllAgentsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AdminColors.of(context);
 
-    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F7FC);
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
-
-    return Scaffold(
-      backgroundColor: bgColor,
-      body: CustomScrollView(
-        slivers: [
-          // --- 1. MODERN APP BAR ---
-          SliverAppBar(
-            expandedHeight: 120.0,
-            floating: true,
-            pinned: true,
-            elevation: 0,
-            backgroundColor: bgColor,
-            iconTheme: IconThemeData(color: textColor),
-            flexibleSpace: FlexibleSpaceBar(
-              titlePadding: const EdgeInsets.only(left: 20, bottom: 16),
-              title: Text(
-                "Agent Management",
-                style: TextStyle(
-                  color: textColor,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 20,
-                ),
-              ),
-              background: Container(color: bgColor),
-            ),
+    final content = Column(
+      children: [
+        if (!widget.embedded)
+          HqPageHeader(
+            title: 'Partner Directory',
+            subtitle: 'Manage verification, wallet floats, and performance',
+            onBack: widget.onBack ?? () => Navigator.of(context).maybePop(),
           ),
-
-          // --- 2. PREMIUM SEARCH BAR ---
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: cardColor,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(isDark ? 0.3 : 0.04),
-                      blurRadius: 15,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
-                ),
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (val) =>
-                      setState(() => _searchQuery = val.toLowerCase()),
-                  style: TextStyle(
-                    color: textColor,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: "Search Name, Phone or Category...",
-                    hintStyle: TextStyle(
-                      color: isDark ? Colors.grey[500] : Colors.grey[400],
-                    ),
-                    prefixIcon: Icon(
-                      Icons.search_rounded,
-                      color: isDark ? Colors.grey[400] : Colors.grey,
-                    ),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(
-                              Icons.clear_rounded,
-                              color: isDark ? Colors.grey[400] : Colors.grey,
-                            ),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _searchQuery = "");
-                            },
-                          )
-                        : null,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 18),
-                  ),
-                ),
-              ),
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          child: HqSearchField(
+            controller: _searchController,
+            hintText: 'Search partner name, phone, email, or skill...',
+            onChanged: (val) =>
+                setState(() => _searchQuery = val.trim().toLowerCase()),
+            onClear: () {
+              _searchController.clear();
+              setState(() => _searchQuery = '');
+            },
           ),
-
-          // --- 3. AGENT LIST ---
-          StreamBuilder<QuerySnapshot>(
+        ),
+        SizedBox(
+          height: 44,
+          child: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            scrollDirection: Axis.horizontal,
+            children: [
+              _FilterChipItem(
+                label: 'All',
+                selected: _filter == _PartnerFilter.all,
+                onTap: () => setState(() => _filter = _PartnerFilter.all),
+              ),
+              const SizedBox(width: 8),
+              _FilterChipItem(
+                label: 'Verified',
+                selected: _filter == _PartnerFilter.verified,
+                onTap: () => setState(() => _filter = _PartnerFilter.verified),
+              ),
+              const SizedBox(width: 8),
+              _FilterChipItem(
+                label: 'Unverified',
+                selected: _filter == _PartnerFilter.unverified,
+                onTap: () =>
+                    setState(() => _filter = _PartnerFilter.unverified),
+              ),
+              const SizedBox(width: 8),
+              _FilterChipItem(
+                label: 'Negative Wallet',
+                selected: _filter == _PartnerFilter.negativeWallet,
+                onTap: () =>
+                    setState(() => _filter = _PartnerFilter.negativeWallet),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
             stream: FirebaseFirestore.instance.collection('agents').snapshots(),
             builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const SliverFillRemaining(
-                  child: Center(child: CircularProgressIndicator()),
-                );
+              if (snapshot.connectionState == ConnectionState.waiting &&
+                  !snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
               }
 
-              if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                return SliverFillRemaining(
-                  child: Center(
-                    child: Text(
-                      "No agents registered yet.",
-                      style: TextStyle(color: textColor),
-                    ),
-                  ),
-                );
-              }
-
-              final allDocs = snapshot.data!.docs;
-
-              final filteredDocs = allDocs.where((doc) {
+              final allDocs = List<QueryDocumentSnapshot>.from(
+                snapshot.data?.docs ?? [],
+              );
+              final filtered = allDocs.where((doc) {
                 final data = doc.data() as Map<String, dynamic>;
-                final name = (data['name'] ?? '').toString().toLowerCase();
-                final phone = (data['phone'] ?? '').toString().toLowerCase();
-                final category = (data['category'] ?? '')
-                    .toString()
-                    .toLowerCase();
-                return name.contains(_searchQuery) ||
-                    phone.contains(_searchQuery) ||
-                    category.contains(_searchQuery);
+                final bool isVerified = data['isVerified'] == true;
+                final double balance =
+                    (data['walletBalance'] as num?)?.toDouble() ?? 0.0;
+
+                switch (_filter) {
+                  case _PartnerFilter.verified:
+                    if (!isVerified) return false;
+                    break;
+                  case _PartnerFilter.unverified:
+                    if (isVerified) return false;
+                    break;
+                  case _PartnerFilter.negativeWallet:
+                    if (balance >= 0) return false;
+                    break;
+                  case _PartnerFilter.all:
+                    break;
+                }
+
+                if (_searchQuery.isEmpty) return true;
+                final haystack = [
+                  data['name'],
+                  data['phone'],
+                  data['email'],
+                  data['category'],
+                ].whereType<Object>().join(' ').toLowerCase();
+                return haystack.contains(_searchQuery);
               }).toList();
 
-              if (filteredDocs.isEmpty) {
-                return SliverFillRemaining(
-                  child: Center(
-                    child: Text(
-                      "No matching agents found.",
-                      style: TextStyle(color: textColor),
-                    ),
-                  ),
+              if (filtered.isEmpty) {
+                return const HqEmptyState(
+                  icon: Icons.engineering_outlined,
+                  title: 'No matching partners',
+                  subtitle:
+                      'Registered technicians will appear here. Try adjusting filters.',
                 );
               }
 
-              return SliverList(
-                delegate: SliverChildBuilderDelegate((context, index) {
-                  final data =
-                      filteredDocs[index].data() as Map<String, dynamic>;
-                  return _AgentDetailCard(
-                    data: data,
-                    uid: filteredDocs[index].id,
-                    isDark: isDark,
-                  );
-                }, childCount: filteredDocs.length),
+              return ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+                itemCount: filtered.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final doc = filtered[index];
+                  final data = doc.data() as Map<String, dynamic>;
+                  return _PartnerListCard(uid: doc.id, data: data);
+                },
               );
             },
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: 40)),
-        ],
+        ),
+      ],
+    );
+
+    if (widget.embedded) {
+      return Container(color: c.bg, child: content);
+    }
+    return Scaffold(backgroundColor: c.bg, body: content);
+  }
+}
+
+class _FilterChipItem extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _FilterChipItem({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AdminColors.of(context);
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      selectedColor: c.primary.withValues(alpha: 0.16),
+      backgroundColor: c.surface,
+      side: BorderSide(color: selected ? c.primary : c.border),
+      labelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: selected ? c.primary : c.textSecondary,
+      ),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+class _PartnerListCard extends StatelessWidget {
+  final String uid;
+  final Map<String, dynamic> data;
+
+  const _PartnerListCard({required this.uid, required this.data});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AdminColors.of(context);
+    final String name = (data['name'] ?? 'Unknown Partner').toString();
+    final String category = (data['category'] ?? 'General').toString();
+    final String phone = (data['phone'] ?? '').toString();
+    final bool isVerified = data['isVerified'] == true;
+    final double balance = (data['walletBalance'] as num?)?.toDouble() ?? 0.0;
+    final double rating =
+        ((data['rating'] ?? data['averageRating']) as num?)?.toDouble() ?? 0.0;
+
+    final Color walletColor = balance < 0 ? c.red : c.emerald;
+
+    return Material(
+      color: c.surface,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        onTap: () => _showPartnerInspectorSheet(context, uid, data),
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: c.border),
+          ),
+          child: Row(
+            children: [
+              Stack(
+                children: [
+                  CircleAvatar(
+                    radius: 24,
+                    backgroundColor: (isVerified ? c.accentBlue : c.amber)
+                        .withValues(alpha: 0.15),
+                    child: Text(
+                      name.isNotEmpty ? name[0].toUpperCase() : 'P',
+                      style: TextStyle(
+                        color: isVerified ? c.accentBlue : c.amber,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ),
+                  if (isVerified)
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.verified_rounded,
+                          size: 14,
+                          color: c.accentBlue,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15.5,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (rating > 0) ...[
+                          Icon(
+                            Icons.star_rounded,
+                            size: 15,
+                            color: c.amber,
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            rating.toStringAsFixed(1),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        HqStatusBadge(
+                          label: category,
+                          color: c.indigo,
+                          compact: true,
+                        ),
+                        HqStatusBadge(
+                          label: formatHqCurrency(balance),
+                          color: walletColor,
+                          compact: true,
+                        ),
+                        if (!isVerified)
+                          HqStatusBadge(
+                            label: 'UNVERIFIED',
+                            color: c.amber,
+                            compact: true,
+                          ),
+                      ],
+                    ),
+                    if (phone.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Text(
+                        phone,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: c.textSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.chevron_right_rounded, color: c.textMuted),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-class _AgentDetailCard extends StatefulWidget {
-  final Map<String, dynamic> data;
-  final String uid;
-  final bool isDark;
+void _showPartnerInspectorSheet(
+  BuildContext context,
+  String uid,
+  Map<String, dynamic> initialData,
+) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _PartnerInspectorSheet(uid: uid, initialData: initialData),
+  );
+}
 
-  const _AgentDetailCard({
-    required this.data,
+class _PartnerInspectorSheet extends StatefulWidget {
+  final String uid;
+  final Map<String, dynamic> initialData;
+
+  const _PartnerInspectorSheet({
     required this.uid,
-    required this.isDark,
+    required this.initialData,
   });
 
   @override
-  State<_AgentDetailCard> createState() => _AgentDetailCardState();
+  State<_PartnerInspectorSheet> createState() => _PartnerInspectorSheetState();
 }
 
-class _AgentDetailCardState extends State<_AgentDetailCard> {
-  // --- SMART RECHARGE DIALOG ---
-  Future<void> _showRechargeDialog() async {
-    final amountController = TextEditingController();
-    final cardColor = widget.isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = widget.isDark ? Colors.white : const Color(0xFF1E293B);
+class _PartnerInspectorSheetState extends State<_PartnerInspectorSheet> {
+  bool _busy = false;
 
-    await showDialog(
+  Future<void> _showWalletDialog({required bool isCredit}) async {
+    final c = AdminColors.of(context);
+    final amountController = TextEditingController();
+    final noteController = TextEditingController();
+
+    final result = await showDialog<({double amount, String note})>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: cardColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
         title: Text(
-          "Add Wallet Credit",
-          style: TextStyle(fontWeight: FontWeight.w800, color: textColor),
+          isCredit ? 'Add Wallet Credit' : 'Deduct Wallet Balance',
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              "Amount received (Cash/UPI):",
-              style: TextStyle(
-                color: widget.isDark ? Colors.grey[400] : Colors.grey,
-                fontSize: 13,
-              ),
+              isCredit
+                  ? 'Amount received via Cash / UPI:'
+                  : 'Adjustment / penalty debit amount:',
+              style: TextStyle(color: c.textSecondary, fontSize: 13),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             TextField(
               controller: amountController,
               keyboardType: TextInputType.number,
               style: TextStyle(
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w800,
                 fontSize: 20,
-                color: textColor,
+                color: c.textPrimary,
               ),
               decoration: InputDecoration(
-                prefixText: "₹ ",
-                prefixStyle: TextStyle(
-                  color: textColor,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
+                prefixText: '₹ ',
                 filled: true,
-                fillColor: widget.isDark
-                    ? const Color(0xFF0F172A)
-                    : Colors.grey.shade100,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              "Quick Select:",
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: textColor,
+                fillColor: c.surfaceElevated,
               ),
             ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
-              runSpacing: 8,
               children: [100, 500, 1000, 2000].map((amt) {
                 return ActionChip(
-                  label: Text("₹$amt"),
-                  backgroundColor: widget.isDark
-                      ? Colors.green.withOpacity(0.15)
-                      : Colors.green.shade50,
-                  side: BorderSide.none,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  labelStyle: TextStyle(
-                    color: widget.isDark
-                        ? Colors.greenAccent
-                        : Colors.green.shade800,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  label: Text('₹$amt'),
                   onPressed: () => amountController.text = amt.toString(),
                 );
               }).toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: noteController,
+              style: TextStyle(color: c.textPrimary, fontSize: 13.5),
+              decoration: InputDecoration(
+                labelText: 'Note (optional)',
+                hintText: isCredit ? 'Admin Recharge (Cash)' : 'Admin Adjustment',
+                filled: true,
+                fillColor: c.surfaceElevated,
+              ),
             ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text(
-              "Cancel",
-              style: TextStyle(
-                color: widget.isDark ? Colors.grey[400] : Colors.grey,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+            child: const Text('Cancel'),
           ),
           ElevatedButton(
-            onPressed: () async {
-              final amount = double.tryParse(amountController.text);
-              if (amount != null && amount > 0) {
-                Navigator.pop(ctx);
-                await _processRecharge(amount);
+            style: ElevatedButton.styleFrom(
+              backgroundColor: isCredit ? c.emerald : c.red,
+            ),
+            onPressed: () {
+              final amt = double.tryParse(amountController.text.trim());
+              if (amt != null && amt > 0) {
+                Navigator.pop(
+                  ctx,
+                  (amount: amt, note: noteController.text.trim()),
+                );
               }
             },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.green,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: const Text(
-              "Add Credit",
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
+            child: Text(isCredit ? 'Add Credit' : 'Deduct'),
           ),
         ],
       ),
     );
+
+    if (result == null) return;
+
+    setState(() => _busy = true);
+    try {
+      final delta = isCredit ? result.amount : -result.amount;
+      final desc = result.note.isNotEmpty
+          ? result.note
+          : (isCredit ? 'Admin Recharge (Cash)' : 'Admin Wallet Adjustment');
+
+      await FirebaseFirestore.instance
+          .collection('agents')
+          .doc(widget.uid)
+          .update({'walletBalance': FieldValue.increment(delta)});
+      await FirebaseFirestore.instance.collection('walletTransactions').add({
+        'agentId': widget.uid,
+        'amount': result.amount,
+        'type': isCredit ? 'credit' : 'debit',
+        'description': desc,
+        'timestamp': FieldValue.serverTimestamp(),
+        'status': 'success',
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isCredit
+                  ? '₹${result.amount.toInt()} credited successfully.'
+                  : '₹${result.amount.toInt()} deducted from wallet.',
+            ),
+            backgroundColor: isCredit ? c.emerald : c.amber,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: c.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
-  Future<void> _processRecharge(double amount) async {
+  Future<void> _toggleVerification(bool currentlyVerified) async {
+    final c = AdminColors.of(context);
+    final nextState = !currentlyVerified;
+    setState(() => _busy = true);
     try {
       await FirebaseFirestore.instance
           .collection('agents')
           .doc(widget.uid)
-          .update({'walletBalance': FieldValue.increment(amount)});
-      await FirebaseFirestore.instance.collection('walletTransactions').add({
-        'agentId': widget.uid,
-        'amount': amount,
-        'type': 'credit',
-        'description': 'Admin Recharge (Cash)',
-        'timestamp': FieldValue.serverTimestamp(),
-      });
-      if (mounted)
+          .update({
+            'isVerified': nextState,
+            'verificationStatus': nextState ? 'verified' : 'suspended',
+            if (nextState) 'verifiedAt': FieldValue.serverTimestamp(),
+          });
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text("₹${amount.toInt()} added successfully!"),
-            backgroundColor: Colors.green,
+            content: Text(
+              nextState
+                  ? 'Partner verified and enabled.'
+                  : 'Partner verification revoked.',
+            ),
+            backgroundColor: nextState ? c.emerald : c.amber,
+            behavior: SnackBarBehavior.floating,
           ),
         );
+      }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red),
+          SnackBar(content: Text('Error: $e'), backgroundColor: c.red),
         );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<void> _makeCall(String? phone) async {
-    if (phone != null) await launchUrl(Uri.parse('tel:$phone'));
-  }
-
-  Future<void> _sendEmail(String? email) async {
-    if (email != null) await launchUrl(Uri.parse('mailto:$email'));
   }
 
   @override
   Widget build(BuildContext context) {
-    final String name = widget.data['name'] ?? 'Unknown';
-    final String email = widget.data['email'] ?? 'No Email';
-    final String phone = widget.data['phone'] ?? 'No Phone';
-    final String category = widget.data['category'] ?? 'Unassigned';
-    final bool isVerified = widget.data['isVerified'] ?? false;
-    final double walletBalance = (widget.data['walletBalance'] ?? 0).toDouble();
-    final Map<String, dynamic> bankDetails = widget.data['bankDetails'] ?? {};
-    final String bankName = bankDetails['bankName'] ?? 'Not Added';
-
-    final cardColor = widget.isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = widget.isDark ? Colors.white : Colors.black87;
-    final subTextColor = widget.isDark ? Colors.grey[400] : Colors.grey[600];
+    final c = AdminColors.of(context);
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(widget.isDark ? 0.3 : 0.04),
-            blurRadius: 15,
-            offset: const Offset(0, 5),
-          ),
-        ],
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.9,
       ),
-      child: Theme(
-        data: Theme.of(context).copyWith(
-          dividerColor: Colors.transparent,
-        ), // Removes the ugly ExpansionTile border line
-        child: ExpansionTile(
-          tilePadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          leading: Stack(
-            children: [
-              CircleAvatar(
-                radius: 26,
-                backgroundColor: isVerified
-                    ? Colors.blue.withOpacity(0.15)
-                    : Colors.orange.withOpacity(0.15),
-                child: Text(
-                  name.isNotEmpty ? name[0].toUpperCase() : '?',
-                  style: TextStyle(
-                    color: isVerified ? Colors.blue : Colors.orange,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                  ),
-                ),
-              ),
-              if (isVerified)
-                Positioned(
-                  bottom: 0,
-                  right: 0,
-                  child: Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: cardColor,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.check_circle_rounded,
-                      size: 16,
-                      color: Colors.blue,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          title: Text(
-            name,
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 16,
-              color: textColor,
-            ),
-          ),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  _buildTag(
-                    category,
-                    widget.isDark ? Colors.white10 : Colors.grey.shade200,
-                    widget.isDark ? Colors.white70 : Colors.black54,
-                  ),
-                  const SizedBox(width: 8),
-                  _buildTag(
-                    "₹${walletBalance.toStringAsFixed(0)}",
-                    walletBalance < 0
-                        ? Colors.red.withOpacity(0.15)
-                        : Colors.green.withOpacity(0.15),
-                    walletBalance < 0
-                        ? Colors.redAccent
-                        : (widget.isDark
-                              ? Colors.greenAccent
-                              : Colors.green[800]!),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          children: [
-            Divider(
-              height: 24,
-              color: widget.isDark ? Colors.white10 : Colors.grey.shade100,
-            ),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border(top: BorderSide(color: c.borderStrong)),
+      ),
+      child: StreamBuilder<DocumentSnapshot>(
+        stream: FirebaseFirestore.instance
+            .collection('agents')
+            .doc(widget.uid)
+            .snapshots(),
+        builder: (context, snap) {
+          final data =
+              (snap.hasData && snap.data!.exists)
+              ? Map<String, dynamic>.from(snap.data!.data() as Map)
+              : widget.initialData;
 
-            // Quick Actions Row
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
+          final String name = (data['name'] ?? 'Partner').toString();
+          final String email = (data['email'] ?? 'No email').toString();
+          final String phone = (data['phone'] ?? '').toString();
+          final String category = (data['category'] ?? 'General').toString();
+          final bool isVerified = data['isVerified'] == true;
+          final double wallet =
+              (data['walletBalance'] as num?)?.toDouble() ?? 0.0;
+          final bankDetails = data['bankDetails'] is Map
+              ? Map<String, dynamic>.from(data['bankDetails'] as Map)
+              : <String, dynamic>{};
+          final String upi =
+              (data['upiId'] ?? bankDetails['upiId'] ?? '').toString().trim();
+          final String bankName =
+              (bankDetails['bankName'] ?? 'Not added').toString();
+          final String accNum =
+              (bankDetails['accountNumber'] ?? '').toString();
+
+          return Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: c.borderStrong,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 12, 12),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 24,
+                      backgroundColor: (isVerified ? c.accentBlue : c.amber)
+                          .withValues(alpha: 0.16),
+                      child: Text(
+                        name.isNotEmpty ? name[0].toUpperCase() : 'P',
+                        style: TextStyle(
+                          color: isVerified ? c.accentBlue : c.amber,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 18,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              HqStatusBadge(
+                                label: category,
+                                color: c.indigo,
+                                compact: true,
+                              ),
+                              HqStatusBadge(
+                                label: isVerified ? 'VERIFIED' : 'UNVERIFIED',
+                                color: isVerified ? c.emerald : c.amber,
+                                compact: true,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: Icon(Icons.close_rounded, color: c.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: c.border),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Wallet Control Card
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: c.surfaceElevated,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'PARTNER WALLET FLOAT',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: c.textMuted,
+                                letterSpacing: 0.7,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              formatHqCurrency(wallet),
+                              style: TextStyle(
+                                fontSize: 28,
+                                fontWeight: FontWeight.w900,
+                                color: wallet < 0 ? c.red : c.emerald,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _showWalletDialog(
+                                            isCredit: true,
+                                          ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: c.emerald,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.add_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Add Credit'),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _showWalletDialog(
+                                            isCredit: false,
+                                          ),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: c.red,
+                                      side: BorderSide(color: c.red),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.remove_rounded,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Deduct'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Contact & Payout Details
+                      _DetailLine(
+                        icon: Icons.phone_outlined,
+                        label: 'Phone',
+                        value: phone.isNotEmpty ? phone : 'Not set',
+                        trailing: phone.isNotEmpty
+                            ? IconButton(
+                                icon: Icon(
+                                  Icons.phone_in_talk_rounded,
+                                  color: c.emerald,
+                                  size: 20,
+                                ),
+                                onPressed: () =>
+                                    launchUrl(Uri.parse('tel:$phone')),
+                              )
+                            : null,
+                      ),
+                      _DetailLine(
+                        icon: Icons.email_outlined,
+                        label: 'Email',
+                        value: email,
+                        trailing: email.contains('@')
+                            ? IconButton(
+                                icon: Icon(
+                                  Icons.mail_outline_rounded,
+                                  color: c.accentBlue,
+                                  size: 20,
+                                ),
+                                onPressed: () =>
+                                    launchUrl(Uri.parse('mailto:$email')),
+                              )
+                            : null,
+                      ),
+                      _DetailLine(
+                        icon: Icons.qr_code_rounded,
+                        label: 'UPI ID',
+                        value: upi.isNotEmpty ? upi : 'Not added',
+                        trailing: upi.isNotEmpty
+                            ? IconButton(
+                                icon: Icon(
+                                  Icons.copy_rounded,
+                                  color: c.indigo,
+                                  size: 18,
+                                ),
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: upi));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('UPI copied!'),
+                                      duration: Duration(seconds: 2),
+                                    ),
+                                  );
+                                },
+                              )
+                            : null,
+                      ),
+                      _DetailLine(
+                        icon: Icons.account_balance_outlined,
+                        label: 'Bank Account',
+                        value: accNum.isNotEmpty
+                            ? '$bankName • $accNum'
+                            : bankName,
+                      ),
+
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _busy
+                              ? null
+                              : () => _toggleVerification(isVerified),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: isVerified ? c.amber : c.emerald,
+                            side: BorderSide(
+                              color: isVerified ? c.amber : c.emerald,
+                            ),
+                          ),
+                          icon: Icon(
+                            isVerified
+                                ? Icons.gpp_maybe_rounded
+                                : Icons.verified_user_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            isVerified
+                                ? 'Revoke Partner Verification'
+                                : 'Verify Partner Immediately',
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 22),
+                      HqSectionTitle(
+                        title: 'Partner Job History',
+                        accent: c.accentBlue,
+                      ),
+                      const SizedBox(height: 10),
+                      StreamBuilder<QuerySnapshot>(
+                        stream: FirebaseFirestore.instance
+                            .collection('serviceRequests')
+                            .where('agentId', isEqualTo: widget.uid)
+                            .snapshots(),
+                        builder: (context, jobSnap) {
+                          final docs = List<QueryDocumentSnapshot>.from(
+                            jobSnap.data?.docs ?? [],
+                          );
+                          docs.sort((a, b) {
+                            final aMs =
+                                parseHqTimestamp(
+                                  (a.data()
+                                      as Map<String, dynamic>)['createdAt'],
+                                )?.millisecondsSinceEpoch ??
+                                0;
+                            final bMs =
+                                parseHqTimestamp(
+                                  (b.data()
+                                      as Map<String, dynamic>)['createdAt'],
+                                )?.millisecondsSinceEpoch ??
+                                0;
+                            return bMs.compareTo(aMs);
+                          });
+
+                          if (docs.isEmpty) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Text(
+                                'No jobs handled by this partner yet.',
+                                style: TextStyle(color: c.textSecondary),
+                              ),
+                            );
+                          }
+
+                          return Column(
+                            children: docs.take(10).map((doc) {
+                              final jd = doc.data() as Map<String, dynamic>;
+                              final jTitle = (jd['title'] ?? 'Job').toString();
+                              final jStatus =
+                                  (jd['status'] ?? 'pending').toString();
+                              final jPrice =
+                                  (jd['price'] as num?)?.toDouble() ?? 0.0;
+                              final dt = parseHqTimestamp(jd['createdAt']);
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: ListTile(
+                                  onTap: () => showJobInspectorSheet(
+                                    context,
+                                    jobId: doc.id,
+                                    initialData: jd,
+                                  ),
+                                  tileColor: c.surfaceElevated,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    side: BorderSide(color: c.border),
+                                  ),
+                                  title: Text(
+                                    jTitle,
+                                    style: TextStyle(
+                                      color: c.textPrimary,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    dt != null
+                                        ? DateFormat(
+                                            'MMM d • h:mm a',
+                                          ).format(dt)
+                                        : 'Recent',
+                                    style: TextStyle(
+                                      color: c.textSecondary,
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                                  trailing: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        formatHqCurrency(jPrice),
+                                        style: TextStyle(
+                                          color: c.textPrimary,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      HqStatusBadge.forStatus(
+                                        c,
+                                        jStatus,
+                                        compact: true,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _DetailLine extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Widget? trailing;
+
+  const _DetailLine({
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AdminColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: c.surfaceElevated,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 17, color: c.textSecondary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _buildActionButton(
-                  Icons.phone_rounded,
-                  "Call",
-                  Colors.green,
-                  () => _makeCall(phone),
-                  cardColor,
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: c.textMuted,
+                  ),
                 ),
-                _buildActionButton(
-                  Icons.email_rounded,
-                  "Email",
-                  Colors.blueGrey,
-                  () => _sendEmail(email),
-                  cardColor,
-                ),
-                _buildActionButton(
-                  Icons.add_card_rounded,
-                  "Recharge",
-                  Colors.blue,
-                  _showRechargeDialog,
-                  cardColor,
+                Text(
+                  value,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textPrimary,
+                  ),
                 ),
               ],
             ),
-
-            const SizedBox(height: 24),
-
-            Text(
-              "Details",
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: widget.isDark ? Colors.grey[500] : Colors.grey,
-                fontSize: 12,
-                letterSpacing: 1.0,
-              ),
-            ),
-            const SizedBox(height: 12),
-            _buildInfoRow(Icons.email_outlined, email, textColor, subTextColor),
-            const SizedBox(height: 10),
-            _buildInfoRow(Icons.phone_outlined, phone, textColor, subTextColor),
-            const SizedBox(height: 10),
-            _buildInfoRow(
-              Icons.account_balance_outlined,
-              "Bank: $bankName",
-              textColor,
-              subTextColor,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTag(String text, Color bg, Color fg) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.bold),
-      ),
-    );
-  }
-
-  Widget _buildActionButton(
-    IconData icon,
-    String label,
-    Color color,
-    VoidCallback onTap,
-    Color cardColor,
-  ) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 22),
-            const SizedBox(height: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: color,
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(
-    IconData icon,
-    String text,
-    Color textColor,
-    Color? subTextColor,
-  ) {
-    return Row(
-      children: [
-        Icon(icon, size: 18, color: subTextColor),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 14,
-              color: textColor,
-              fontWeight: FontWeight.w500,
-            ),
           ),
-        ),
-      ],
+          if (trailing != null) trailing!,
+        ],
+      ),
     );
   }
 }

@@ -1,195 +1,203 @@
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:servicespherehq/core/theme/app_theme.dart';
+import 'package:servicespherehq/core/widgets/hq_ui.dart';
 
 class AgentVerificationScreen extends StatelessWidget {
   final VoidCallback? onBack;
+  final bool embedded;
 
-  const AgentVerificationScreen({super.key, this.onBack});
+  const AgentVerificationScreen({
+    super.key,
+    this.onBack,
+    this.embedded = false,
+  });
 
   Future<void> _approveAgent(BuildContext context, String uid) async {
+    final c = AdminColors.of(context);
     try {
       await FirebaseFirestore.instance.collection('agents').doc(uid).update({
         'isVerified': true,
         'verificationStatus': 'verified',
         'verifiedAt': FieldValue.serverTimestamp(),
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Agent Approved!"),
-          backgroundColor: Colors.green,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Partner approved and activated!'),
+            backgroundColor: c.emerald,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Error: $e"),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: c.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     }
   }
 
   Future<void> _rejectAgent(BuildContext context, String uid) async {
+    final c = AdminColors.of(context);
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'Reject Verification?',
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
+        ),
+        content: Text(
+          'This returns the application to the partner so they can resubmit valid KYC documents.',
+          style: TextStyle(color: c.textSecondary, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: c.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reject'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
     try {
       await FirebaseFirestore.instance.collection('agents').doc(uid).update({
         'isVerified': false,
         'verificationSubmitted': false,
         'verificationStatus': 'rejected',
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("Agent Rejected."),
-          backgroundColor: Colors.redAccent,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Partner verification rejected.'),
+            backgroundColor: c.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Error: $e"),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: c.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AdminColors.of(context);
 
-    final bgColor = isDark ? const Color(0xFF0F172A) : const Color(0xFFF4F7FC);
-    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
-
-    return Scaffold(
-      backgroundColor: bgColor,
-      appBar: AppBar(
-        title: Text(
-          "Pending Approvals",
-          style: TextStyle(
-            color: textColor,
-            fontWeight: FontWeight.w800,
-            fontSize: 18,
+    final body = Column(
+      children: [
+        if (!embedded)
+          HqPageHeader(
+            title: 'KYC Approvals',
+            subtitle: 'Verify partner identity documents before dispatch',
+            onBack: onBack ?? () => Navigator.of(context).maybePop(),
           ),
-        ),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        centerTitle: true,
-        leading: IconButton(
-          icon: Icon(
-            Icons.arrow_back_ios_new_rounded,
-            color: textColor,
-            size: 20,
-          ),
-          onPressed: () {
-            if (onBack != null) {
-              onBack!();
-            } else if (Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
-            }
-          },
-        ),
-      ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('agents')
-            .where('verificationSubmitted', isEqualTo: true)
-            .where('isVerified', isEqualTo: false)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('agents')
+                .where('verificationSubmitted', isEqualTo: true)
+                .where('isVerified', isEqualTo: false)
+                .snapshots(),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting &&
+                  !snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
 
-          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.verified_user_outlined,
-                      size: 60,
-                      color: isDark ? Colors.white24 : Colors.grey[300],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    "Inbox Zero!",
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    "No pending agent verifications.",
-                    style: TextStyle(
-                      color: isDark ? Colors.grey[400] : Colors.grey[500],
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
+              final docs = snapshot.data?.docs ?? [];
+              if (docs.isEmpty) {
+                return HqEmptyState(
+                  icon: Icons.verified_user_rounded,
+                  title: 'Inbox Zero',
+                  subtitle: 'No pending partner verifications in the queue.',
+                  accent: c.emerald,
+                );
+              }
 
-          return ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: snapshot.data!.docs.length,
-            itemBuilder: (context, index) {
-              final doc = snapshot.data!.docs[index];
-              final data = doc.data() as Map<String, dynamic>;
-              return _buildAgentCard(context, doc.id, data, isDark);
+              return ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+                itemCount: docs.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 12),
+                itemBuilder: (context, index) {
+                  final doc = docs[index];
+                  final data = doc.data() as Map<String, dynamic>;
+                  return _KycReviewCard(
+                    uid: doc.id,
+                    data: data,
+                    onApprove: () => _approveAgent(context, doc.id),
+                    onReject: () => _rejectAgent(context, doc.id),
+                  );
+                },
+              );
             },
-          );
-        },
-      ),
+          ),
+        ),
+      ],
     );
+
+    if (embedded) return Container(color: c.bg, child: body);
+    return Scaffold(backgroundColor: c.bg, body: body);
   }
+}
 
-  Widget _buildAgentCard(
-    BuildContext context,
-    String uid,
-    Map<String, dynamic> data,
-    bool isDark,
-  ) {
-    final String name = data['name'] ?? 'Unknown';
-    final String email = data['email'] ?? 'No Email';
-    final String phone = data['phone'] ?? 'No Phone';
-    final String docType = data['verificationDocType'] ?? 'ID';
-    final String docNumber = data['verificationDocNumber'] ?? '---';
-    final Timestamp? submittedAt = data['submittedAt'];
+class _KycReviewCard extends StatelessWidget {
+  final String uid;
+  final Map<String, dynamic> data;
+  final VoidCallback onApprove;
+  final VoidCallback onReject;
 
-    final cardColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
-    final subTextColor = isDark ? Colors.grey[400] : const Color(0xFF64748B);
+  const _KycReviewCard({
+    required this.uid,
+    required this.data,
+    required this.onApprove,
+    required this.onReject,
+  });
 
-    String dateStr = 'Unknown';
-    if (submittedAt != null)
-      dateStr = DateFormat('MMM d, h:mm a').format(submittedAt.toDate());
+  @override
+  Widget build(BuildContext context) {
+    final c = AdminColors.of(context);
+    final String name = (data['name'] ?? 'Unknown').toString();
+    final String email = (data['email'] ?? 'No Email').toString();
+    final String phone = (data['phone'] ?? 'No Phone').toString();
+    final String category = (data['category'] ?? 'Service Partner').toString();
+    final String docType = (data['verificationDocType'] ?? 'ID').toString();
+    final String docNumber =
+        (data['verificationDocNumber'] ?? '---').toString();
+    final DateTime? submitted = parseHqTimestamp(data['submittedAt']);
+    final String dateStr = submitted != null
+        ? DateFormat('MMM d, h:mm a').format(submitted)
+        : 'Submitted recently';
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: cardColor,
+        color: c.surface,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.3 : 0.04),
-            blurRadius: 15,
-            offset: const Offset(0, 5),
-          ),
-        ],
+        border: Border.all(color: c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -197,16 +205,14 @@ class AgentVerificationScreen extends StatelessWidget {
           Row(
             children: [
               CircleAvatar(
-                radius: 26,
-                backgroundColor: isDark
-                    ? Colors.blueAccent.withOpacity(0.15)
-                    : Colors.blue.shade50,
+                radius: 24,
+                backgroundColor: c.amber.withValues(alpha: 0.16),
                 child: Text(
                   name.isNotEmpty ? name[0].toUpperCase() : '?',
                   style: TextStyle(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w800,
                     fontSize: 18,
-                    color: isDark ? Colors.blueAccent : Colors.blue,
+                    color: c.amber,
                   ),
                 ),
               ),
@@ -218,86 +224,75 @@ class AgentVerificationScreen extends StatelessWidget {
                     Text(
                       name,
                       style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 17,
-                        color: textColor,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16.5,
+                        color: c.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      email,
-                      style: TextStyle(color: subTextColor, fontSize: 13),
+                      '$category • $email',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: c.textSecondary, fontSize: 12.5),
                     ),
                   ],
                 ),
               ),
+              HqStatusBadge(label: 'REVIEW', color: c.amber, compact: true),
             ],
           ),
-
-          Divider(
-            height: 32,
-            color: isDark ? Colors.white10 : Colors.grey.shade100,
+          Divider(height: 24, color: c.border),
+          _KycRow(icon: Icons.phone_outlined, label: 'Phone', value: phone),
+          const SizedBox(height: 8),
+          _KycRow(
+            icon: Icons.badge_outlined,
+            label: docType,
+            value: docNumber,
+            trailing: IconButton(
+              icon: Icon(Icons.copy_rounded, size: 17, color: c.accentBlue),
+              tooltip: 'Copy document ID',
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: docNumber));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Document number copied'),
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              },
+            ),
           ),
-
-          _buildInfoRow(
-            Icons.phone_outlined,
-            "Phone: $phone",
-            textColor,
-            subTextColor!,
+          const SizedBox(height: 8),
+          _KycRow(
+            icon: Icons.access_time_rounded,
+            label: 'Submitted',
+            value: dateStr,
           ),
-          const SizedBox(height: 10),
-          _buildInfoRow(
-            Icons.badge_outlined,
-            "$docType: $docNumber",
-            textColor,
-            subTextColor!,
-          ),
-          const SizedBox(height: 10),
-          _buildInfoRow(
-            Icons.access_time_rounded,
-            "Submitted: $dateStr",
-            textColor,
-            subTextColor!,
-          ),
-
-          const SizedBox(height: 24),
-
+          const SizedBox(height: 18),
           Row(
             children: [
               Expanded(
-                child: OutlinedButton(
-                  onPressed: () => _rejectAgent(context, uid),
+                child: OutlinedButton.icon(
+                  onPressed: onReject,
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.redAccent,
-                    side: const BorderSide(color: Colors.redAccent),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                    foregroundColor: c.red,
+                    side: BorderSide(color: c.red),
                   ),
-                  child: const Text(
-                    "Reject",
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  label: const Text('Reject'),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: ElevatedButton(
-                  onPressed: () => _approveAgent(context, uid),
+                child: ElevatedButton.icon(
+                  onPressed: onApprove,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
+                    backgroundColor: c.emerald,
                     foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
                   ),
-                  child: const Text(
-                    "Approve",
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
+                  icon: const Icon(Icons.check_rounded, size: 18),
+                  label: const Text('Approve'),
                 ),
               ),
             ],
@@ -306,25 +301,47 @@ class AgentVerificationScreen extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _buildInfoRow(
-    IconData icon,
-    String text,
-    Color textColor,
-    Color subTextColor,
-  ) {
+class _KycRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final Widget? trailing;
+
+  const _KycRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AdminColors.of(context);
     return Row(
       children: [
-        Icon(icon, size: 18, color: subTextColor),
+        Icon(icon, size: 17, color: c.textSecondary),
         const SizedBox(width: 10),
         Text(
-          text,
+          '$label: ',
           style: TextStyle(
-            fontWeight: FontWeight.w500,
-            color: textColor,
-            fontSize: 14,
+            color: c.textSecondary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
           ),
         ),
+        Expanded(
+          child: Text(
+            value,
+            style: TextStyle(
+              color: c.textPrimary,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        if (trailing != null) trailing!,
       ],
     );
   }

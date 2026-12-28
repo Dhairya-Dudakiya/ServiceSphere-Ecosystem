@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:servicesphereagent/core/theme/app_theme.dart';
+import 'package:servicesphereagent/core/widgets/shimmer_box.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key});
@@ -15,14 +18,9 @@ class _WalletScreenState extends State<WalletScreen> {
   final User? _user = FirebaseAuth.instance.currentUser;
   late Razorpay _razorpay;
 
-  // Tracks which amount was selected — needed in success callback
   double _pendingAmount = 0;
 
-  // ─── RAZORPAY KEY ───────────────────────────────────────────────────────────
-  // Switch to rzp_live_ key when going to production
   static const String _razorpayKey = 'rzp_test_SgeGtd2j5DHeOf';
-
-  // ─── LIFECYCLE ─────────────────────────────────────────────────────────────
 
   @override
   void initState() {
@@ -39,29 +37,25 @@ class _WalletScreenState extends State<WalletScreen> {
     super.dispose();
   }
 
-  // ─── RAZORPAY HANDLERS ─────────────────────────────────────────────────────
-
   void _onPaymentSuccess(PaymentSuccessResponse response) async {
-    if (_user == null) return;
+    final user = _user;
+    if (user == null) return;
 
     try {
-      // Run as a batch — either both succeed or both fail
       final batch = FirebaseFirestore.instance.batch();
 
-      // 1. Credit wallet balance
       final agentRef = FirebaseFirestore.instance
           .collection('agents')
-          .doc(_user!.uid);
+          .doc(user.uid);
       batch.update(agentRef, {
         'walletBalance': FieldValue.increment(_pendingAmount),
       });
 
-      // 2. Log transaction with Razorpay payment ID for audit
       final txRef = FirebaseFirestore.instance
           .collection('walletTransactions')
           .doc();
       batch.set(txRef, {
-        'agentId': _user!.uid,
+        'agentId': user.uid,
         'amount': _pendingAmount,
         'type': 'credit',
         'description': 'Wallet Recharge via Razorpay',
@@ -118,25 +112,22 @@ class _WalletScreenState extends State<WalletScreen> {
     }
   }
 
-  // ─── OPEN RAZORPAY CHECKOUT ─────────────────────────────────────────────────
-
   void _startPayment(double amount) {
-    if (_user == null) return;
+    final user = _user;
+    if (user == null) return;
 
     _pendingAmount = amount;
 
     final options = {
       'key': _razorpayKey,
-      'amount': (amount * 100).toInt(), // Razorpay uses paise
+      'amount': (amount * 100).toInt(),
       'name': 'ServiceSphere',
       'description': 'Wallet Recharge ₹${amount.toInt()}',
       'prefill': {
-        'email': _user!.email ?? '',
-        'contact': _user!.phoneNumber ?? '',
+        'email': user.email ?? '',
+        'contact': user.phoneNumber ?? '',
       },
-      'theme': {
-        'color': '#2E7D32', // Your app green
-      },
+      'theme': {'color': '#059669'},
       'modal': {'confirm_close': true, 'animation': true},
     };
 
@@ -155,19 +146,22 @@ class _WalletScreenState extends State<WalletScreen> {
     }
   }
 
-  // ─── CUSTOM AMOUNT DIALOG ───────────────────────────────────────────────────
-
   void _showCustomAmountDialog() {
+    final c = AgentColors.of(context);
     final controller = TextEditingController();
     final formKey = GlobalKey<FormState>();
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
+        backgroundColor: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: c.border),
+        ),
+        title: Text(
           'Enter Amount',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
         ),
         content: Form(
           key: formKey,
@@ -206,10 +200,11 @@ class _WalletScreenState extends State<WalletScreen> {
               }
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.primary,
+              backgroundColor: c.primary,
               foregroundColor: Colors.white,
+              elevation: 0,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(12),
               ),
             ),
             child: const Text('Proceed'),
@@ -219,47 +214,51 @@ class _WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  // ─── SUCCESS BOTTOM SHEET ───────────────────────────────────────────────────
-
   void _showSuccessSheet(double amount, String paymentId) {
+    final c = AgentColors.of(context);
     showModalBottomSheet(
       context: context,
+      backgroundColor: c.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(32),
+        padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
-                color: Colors.green.withOpacity(0.1),
+                color: c.primary.withValues(alpha: 0.14),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.check_circle_rounded,
-                color: Colors.green,
-                size: 48,
+                color: c.primary,
+                size: 46,
               ),
             ),
             const SizedBox(height: 16),
-            const Text(
+            Text(
               'Payment Successful!',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
               '₹${amount.toStringAsFixed(0)} added to your wallet',
-              style: TextStyle(color: Colors.grey[600], fontSize: 14),
+              style: TextStyle(color: c.textSecondary, fontSize: 14),
             ),
             const SizedBox(height: 8),
             Text(
               'Payment ID: $paymentId',
               style: TextStyle(
-                color: Colors.grey[400],
-                fontSize: 11,
+                color: c.textMuted,
+                fontSize: 11.5,
                 fontFamily: 'monospace',
               ),
             ),
@@ -269,8 +268,9 @@ class _WalletScreenState extends State<WalletScreen> {
               child: ElevatedButton(
                 onPressed: () => Navigator.pop(ctx),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green,
+                  backgroundColor: c.primary,
                   foregroundColor: Colors.white,
+                  elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
@@ -278,7 +278,7 @@ class _WalletScreenState extends State<WalletScreen> {
                 ),
                 child: const Text(
                   'Done',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                 ),
               ),
             ),
@@ -289,12 +289,11 @@ class _WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  // ─── WITHDRAW DIALOG ────────────────────────────────────────────────────────
-
   Future<void> _showWithdrawDialog(
     double currentBalance,
     Map<String, dynamic> agentData,
   ) async {
+    final c = AgentColors.of(context);
     final bankDetails = agentData['bankDetails'] is Map<String, dynamic>
         ? Map<String, dynamic>.from(agentData['bankDetails'] as Map)
         : null;
@@ -304,6 +303,7 @@ class _WalletScreenState extends State<WalletScreen> {
     final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: c.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -322,8 +322,6 @@ class _WalletScreenState extends State<WalletScreen> {
       );
     }
   }
-
-  // ─── PROCESS WITHDRAWAL (ATOMIC ESCROW + SHARED ID) ─────────────────────────
 
   Future<void> _processWithdrawal(
     double amount, {
@@ -361,7 +359,6 @@ class _WalletScreenState extends State<WalletScreen> {
           throw Exception('Insufficient wallet balance.');
         }
 
-        // Deduct from wallet (Escrow Freeze) and save UPI ID if provided
         final Map<String, dynamic> agentUpdates = {
           'walletBalance': currentBalance - amount,
         };
@@ -370,7 +367,6 @@ class _WalletScreenState extends State<WalletScreen> {
         }
         transaction.update(agentRef, agentUpdates);
 
-        // Log withdrawal request (Agent UI) using sharedId
         transaction.set(txRef, {
           'agentId': user.uid,
           'amount': amount,
@@ -381,11 +377,9 @@ class _WalletScreenState extends State<WalletScreen> {
           'status': 'pending',
         });
 
-        // Create withdrawal request (Admin UI) using sharedId
         transaction.set(withdrawRef, {
           'agentId': user.uid,
-          'agentName':
-              agentData['name'] ?? user.displayName ?? 'Agent',
+          'agentName': agentData['name'] ?? user.displayName ?? 'Agent',
           'amount': amount,
           if (upiId.isNotEmpty) 'upiId': upiId,
           if (bankDetails != null) 'bankDetails': bankDetails,
@@ -417,37 +411,40 @@ class _WalletScreenState extends State<WalletScreen> {
     }
   }
 
-  // ─── BUILD ─────────────────────────────────────────────────────────────────
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AgentColors.of(context);
+    final user = _user;
 
-    if (_user == null) {
+    if (user == null) {
       return const Scaffold(body: Center(child: Text('Login Required')));
     }
 
     return Scaffold(
-      backgroundColor: isDark
-          ? const Color(0xFF121212)
-          : const Color(0xFFF8F9FA),
+      backgroundColor: c.bg,
       appBar: AppBar(
-        title: const Text(
+        title: Text(
           'My Wallet',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
         ),
-        backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        backgroundColor: c.surface,
         elevation: 0,
-        leading: const BackButton(),
+        centerTitle: true,
+        leading: IconButton(
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: c.textPrimary,
+            size: 20,
+          ),
+          onPressed: () => Navigator.pop(context),
+        ),
       ),
       body: Column(
         children: [
-          // ── BALANCE CARD ───────────────────────────────────────────
           StreamBuilder<DocumentSnapshot>(
             stream: FirebaseFirestore.instance
                 .collection('agents')
-                .doc(_user!.uid)
+                .doc(user.uid)
                 .snapshots(),
             builder: (context, snapshot) {
               final data = snapshot.hasData && snapshot.data!.exists
@@ -455,60 +452,72 @@ class _WalletScreenState extends State<WalletScreen> {
                   : <String, dynamic>{};
 
               final double balance = (data['walletBalance'] ?? 0.0).toDouble();
+              final bool belowQuoteThreshold = balance < 500;
 
               return Container(
                 width: double.infinity,
-                margin: const EdgeInsets.all(16),
-                padding: const EdgeInsets.all(24),
+                margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                padding: const EdgeInsets.all(22),
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      theme.colorScheme.primary,
-                      theme.colorScheme.primary.withOpacity(0.75),
-                    ],
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF059669), Color(0xFF0D9488)],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
                   borderRadius: BorderRadius.circular(22),
-                  boxShadow: [
-                    BoxShadow(
-                      color: theme.colorScheme.primary.withOpacity(0.35),
-                      blurRadius: 16,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
                 ),
                 child: Column(
                   children: [
-                    // Balance
                     const Text(
-                      'Current Balance',
+                      'Wallet Balance',
                       style: TextStyle(
                         color: Colors.white70,
                         fontSize: 13,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text(
-                      '₹ ${NumberFormat('#,##0.00').format(balance)}',
+                      '₹${NumberFormat('#,##0.00').format(balance)}',
                       style: const TextStyle(
-                        fontSize: 38,
-                        fontWeight: FontWeight.bold,
+                        fontSize: 36,
+                        fontWeight: FontWeight.w800,
                         color: Colors.white,
-                        letterSpacing: -0.5,
+                        letterSpacing: -0.6,
                       ),
                     ),
-                    const SizedBox(height: 24),
-
-                    // Add Money + Withdraw buttons
+                    if (belowQuoteThreshold) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.2),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          'Maintain ₹500+ to submit job quotes',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
                     Row(
                       children: [
                         Expanded(
                           child: _WalletActionButton(
                             icon: Icons.add_rounded,
                             label: 'Add Money',
-                            onTap: () => _showRechargeSheet(),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              _showRechargeSheet();
+                            },
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -517,7 +526,10 @@ class _WalletScreenState extends State<WalletScreen> {
                             icon: Icons.arrow_upward_rounded,
                             label: 'Withdraw',
                             onTap: balance >= 100
-                                ? () => _showWithdrawDialog(balance, data)
+                                ? () {
+                                    HapticFeedback.selectionClick();
+                                    _showWithdrawDialog(balance, data);
+                                  }
                                 : null,
                             disabled: balance < 100,
                           ),
@@ -529,54 +541,45 @@ class _WalletScreenState extends State<WalletScreen> {
               );
             },
           ),
-
-          // ── TRANSACTION HISTORY ────────────────────────────────────
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             child: Row(
               children: [
                 Text(
                   'Transaction History',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: isDark ? Colors.white : Colors.black87,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16.5,
+                    color: c.textPrimary,
                   ),
                 ),
               ],
             ),
           ),
-
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
               stream: FirebaseFirestore.instance
                   .collection('walletTransactions')
-                  .where('agentId', isEqualTo: _user!.uid)
+                  .where('agentId', isEqualTo: user.uid)
                   .orderBy('timestamp', descending: true)
                   .snapshots(),
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.error_outline,
-                          color: Colors.red[300],
-                          size: 40,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Index required in Firebase Console.\nCheck debug logs for the link.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.red[300]),
-                        ),
-                      ],
+                    child: Text(
+                      'Could not load transactions.',
+                      style: TextStyle(color: c.red),
                     ),
                   );
                 }
 
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
+                if (snapshot.connectionState == ConnectionState.waiting &&
+                    !snapshot.hasData) {
+                  return ListView.builder(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: 4,
+                    itemBuilder: (_, __) => const JobSkeletonCard(),
+                  );
                 }
 
                 final docs = snapshot.data?.docs ?? [];
@@ -586,26 +589,32 @@ class _WalletScreenState extends State<WalletScreen> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
-                          Icons.receipt_long_outlined,
-                          size: 52,
-                          color: Colors.grey[300],
+                        Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: c.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: c.border),
+                          ),
+                          child: Icon(
+                            Icons.receipt_long_outlined,
+                            size: 40,
+                            color: c.textMuted,
+                          ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 14),
                         Text(
                           'No transactions yet',
                           style: TextStyle(
-                            color: Colors.grey[500],
-                            fontWeight: FontWeight.w500,
+                            color: c.textPrimary,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Add money to get started',
-                          style: TextStyle(
-                            color: Colors.grey[400],
-                            fontSize: 12,
-                          ),
+                          'Recharge or complete jobs to build history',
+                          style: TextStyle(color: c.textSecondary, fontSize: 12),
                         ),
                       ],
                     ),
@@ -629,11 +638,11 @@ class _WalletScreenState extends State<WalletScreen> {
     );
   }
 
-  // ─── RECHARGE BOTTOM SHEET ──────────────────────────────────────────────────
-
   void _showRechargeSheet() {
+    final c = AgentColors.of(context);
     showModalBottomSheet(
       context: context,
+      backgroundColor: c.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -643,18 +652,20 @@ class _WalletScreenState extends State<WalletScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Add Money',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+              ),
             ),
             const SizedBox(height: 4),
             Text(
               'Select an amount or enter custom',
-              style: TextStyle(color: Colors.grey[500], fontSize: 13),
+              style: TextStyle(color: c.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 20),
-
-            // Quick amounts grid
             GridView.count(
               shrinkWrap: true,
               crossAxisCount: 3,
@@ -674,9 +685,7 @@ class _WalletScreenState extends State<WalletScreen> {
                   )
                   .toList(),
             ),
-            const SizedBox(height: 12),
-
-            // Custom amount
+            const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
@@ -702,10 +711,6 @@ class _WalletScreenState extends State<WalletScreen> {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// WALLET ACTION BUTTON (Add Money / Withdraw)
-// ═══════════════════════════════════════════════════════════════════════════════
-
 class _WalletActionButton extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -723,8 +728,8 @@ class _WalletActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: disabled
-          ? Colors.white.withOpacity(0.1)
-          : Colors.white.withOpacity(0.2),
+          ? Colors.white.withValues(alpha: 0.1)
+          : Colors.white.withValues(alpha: 0.2),
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onTap,
@@ -743,7 +748,7 @@ class _WalletActionButton extends StatelessWidget {
                 label,
                 style: TextStyle(
                   color: disabled ? Colors.white38 : Colors.white,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                   fontSize: 12,
                 ),
               ),
@@ -755,10 +760,6 @@ class _WalletActionButton extends StatelessWidget {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// QUICK AMOUNT BUTTON
-// ═══════════════════════════════════════════════════════════════════════════════
-
 class _QuickAmountButton extends StatelessWidget {
   final double amount;
   final VoidCallback onTap;
@@ -767,13 +768,10 @@ class _QuickAmountButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AgentColors.of(context);
 
     return Material(
-      color: isDark
-          ? Colors.white.withOpacity(0.06)
-          : theme.colorScheme.primary.withOpacity(0.06),
+      color: c.primary.withValues(alpha: 0.1),
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         onTap: onTap,
@@ -782,15 +780,13 @@ class _QuickAmountButton extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: theme.colorScheme.primary.withOpacity(0.2),
-            ),
+            border: Border.all(color: c.primary.withValues(alpha: 0.3)),
           ),
           child: Text(
-            '₹ ${amount.toInt()}',
+            '₹${amount.toInt()}',
             style: TextStyle(
-              color: theme.colorScheme.primary,
-              fontWeight: FontWeight.bold,
+              color: c.primary,
+              fontWeight: FontWeight.w800,
               fontSize: 14,
             ),
           ),
@@ -800,10 +796,6 @@ class _QuickAmountButton extends StatelessWidget {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// TRANSACTION TILE
-// ═══════════════════════════════════════════════════════════════════════════════
-
 class _TransactionTile extends StatelessWidget {
   final Map<String, dynamic> data;
 
@@ -811,81 +803,69 @@ class _TransactionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AgentColors.of(context);
     final bool isCredit = data['type'] == 'credit';
     final double amount = (data['amount'] ?? 0).toDouble();
-    final String desc = data['description'] ?? 'Transaction';
+    final String desc = (data['description'] ?? 'Transaction').toString();
     final String status = (data['status'] ?? 'success').toString();
     final String upiId = (data['upiId'] ?? '').toString().trim();
-    final Timestamp? ts = data['timestamp'];
+    final Timestamp? ts = data['timestamp'] as Timestamp?;
     final String date = ts != null
         ? DateFormat('MMM d, h:mm a').format(ts.toDate())
         : 'Just now';
 
     final bool isWithdrawal = desc.toLowerCase().contains('withdrawal');
-    Color statusColor = isCredit ? Colors.green : Colors.red;
+    Color statusColor = isCredit ? c.primary : c.red;
     IconData tileIcon =
         isCredit ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded;
     String? badgeLabel;
     Color? badgeColor;
 
     if (status == 'pending') {
-      statusColor = Colors.orange;
+      statusColor = c.amber;
       tileIcon = Icons.schedule_rounded;
       badgeLabel = 'PENDING';
-      badgeColor = Colors.orange;
+      badgeColor = c.amber;
     } else if (status == 'completed' && isWithdrawal) {
-      statusColor = Colors.green;
+      statusColor = c.primary;
       tileIcon = Icons.check_circle_outline_rounded;
       badgeLabel = 'PAID';
-      badgeColor = Colors.green;
+      badgeColor = c.primary;
     } else if (status == 'rejected') {
-      statusColor = Colors.grey;
+      statusColor = c.textMuted;
       tileIcon = Icons.replay_rounded;
       badgeLabel = 'REJECTED • REFUNDED';
-      badgeColor = Colors.redAccent;
+      badgeColor = c.red;
     }
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.03),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        color: c.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.border),
       ),
       child: Row(
         children: [
-          // Icon
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.1),
+              color: statusColor.withValues(alpha: 0.12),
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              tileIcon,
-              color: statusColor,
-              size: 18,
-            ),
+            child: Icon(tileIcon, color: statusColor, size: 18),
           ),
           const SizedBox(width: 14),
-
-          // Description + date + status badge
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   upiId.isNotEmpty ? '$desc ($upiId)' : desc,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
                     fontSize: 14,
+                    color: c.textPrimary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -898,7 +878,7 @@ class _TransactionTile extends StatelessWidget {
                   children: [
                     Text(
                       date,
-                      style: TextStyle(color: Colors.grey[500], fontSize: 11),
+                      style: TextStyle(color: c.textSecondary, fontSize: 11.5),
                     ),
                     if (badgeLabel != null && badgeColor != null)
                       Container(
@@ -907,7 +887,7 @@ class _TransactionTile extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: badgeColor.withValues(alpha: 0.12),
+                          color: badgeColor.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
@@ -915,7 +895,7 @@ class _TransactionTile extends StatelessWidget {
                           style: TextStyle(
                             color: badgeColor,
                             fontSize: 9,
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w800,
                             letterSpacing: 0.3,
                           ),
                         ),
@@ -925,14 +905,12 @@ class _TransactionTile extends StatelessWidget {
               ],
             ),
           ),
-
-          // Amount
           Text(
             status == 'rejected'
                 ? '₹${amount.abs().toStringAsFixed(0)}'
                 : '${isCredit ? '+' : '-'} ₹${amount.abs().toStringAsFixed(0)}',
             style: TextStyle(
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w800,
               fontSize: 15,
               color: statusColor,
               decoration: status == 'rejected'
@@ -945,10 +923,6 @@ class _TransactionTile extends StatelessWidget {
     );
   }
 }
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// WITHDRAW BOTTOM SHEET (OWNS & DISPOSES ITS OWN CONTROLLERS SAFELY)
-// ═══════════════════════════════════════════════════════════════════════════════
 
 class _WithdrawBottomSheet extends StatefulWidget {
   final double currentBalance;
@@ -986,6 +960,7 @@ class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AgentColors.of(context);
     final hasBankAccount =
         widget.bankDetails?['accountNumber']?.toString().trim().isNotEmpty ??
         false;
@@ -1003,14 +978,18 @@ class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Withdraw Earnings',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+              ),
             ),
             const SizedBox(height: 4),
             Text(
               'Available: ₹${widget.currentBalance.toStringAsFixed(0)}',
-              style: TextStyle(color: Colors.grey[500], fontSize: 13),
+              style: TextStyle(color: c.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 20),
             TextFormField(
@@ -1021,7 +1000,7 @@ class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
                 labelText: 'Amount to withdraw',
                 prefixText: '₹ ',
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
               validator: (v) {
@@ -1045,7 +1024,7 @@ class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
                     : 'UPI ID (e.g. name@okaxis)',
                 prefixIcon: const Icon(Icons.alternate_email_rounded),
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
               ),
               validator: (v) {
@@ -1063,29 +1042,20 @@ class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.orange.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: Colors.orange.withValues(alpha: 0.2),
-                ),
+                color: c.amber.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.amber.withValues(alpha: 0.3)),
               ),
               child: Row(
                 children: [
-                  const Icon(
-                    Icons.info_outline,
-                    color: Colors.orange,
-                    size: 16,
-                  ),
+                  Icon(Icons.info_outline, color: c.amber, size: 16),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       hasBankAccount
                           ? 'Payouts are processed within 24 hours via UPI or ${widget.bankDetails?['bankName'] ?? 'your saved bank'}.'
                           : 'Withdrawals are processed within 24 hours to your UPI ID.',
-                      style: const TextStyle(
-                        color: Colors.orange,
-                        fontSize: 12,
-                      ),
+                      style: TextStyle(color: c.amber, fontSize: 12),
                     ),
                   ),
                 ],
@@ -1107,8 +1077,9 @@ class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
                   }
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  backgroundColor: c.primary,
                   foregroundColor: Colors.white,
+                  elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
@@ -1116,7 +1087,7 @@ class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
                 ),
                 child: const Text(
                   'Request Withdrawal',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                 ),
               ),
             ),

@@ -92,8 +92,8 @@ class _SplashScreenState extends State<SplashScreen>
     final theme = Theme.of(context);
     final isDarkMode = theme.brightness == Brightness.dark;
 
-    // Agent Brand Color (Green)
-    const primaryColor = Color(0xFF2E7D32);
+    // Partner Studio Brand Color (Emerald)
+    const primaryColor = Color(0xFF059669);
 
     return Scaffold(
       body: Container(
@@ -102,8 +102,8 @@ class _SplashScreenState extends State<SplashScreen>
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: isDarkMode
-                ? [const Color(0xFF1E1E1E), const Color(0xFF000000)]
-                : [primaryColor, primaryColor.withOpacity(0.8)],
+                ? [const Color(0xFF0B0E14), const Color(0xFF071D17)]
+                : [const Color(0xFF064E3B), primaryColor],
           ),
         ),
         child: Center(
@@ -114,24 +114,31 @@ class _SplashScreenState extends State<SplashScreen>
               ScaleTransition(
                 scale: _logoScaleAnimation,
                 child: Container(
-                  width: 140,
-                  height: 140,
-                  padding: const EdgeInsets.all(25),
+                  width: 136,
+                  height: 136,
+                  padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(34),
+                    color: Colors.white.withValues(alpha: 0.14),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.28),
+                      width: 1.5,
+                    ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.1),
-                        blurRadius: 30,
-                        spreadRadius: 10,
-                        offset: const Offset(0, 10),
+                        color: Colors.black.withValues(alpha: 0.26),
+                        blurRadius: 32,
+                        spreadRadius: 4,
+                        offset: const Offset(0, 14),
                       ),
                     ],
                   ),
-                  child: Image.asset(
-                    'lib/assets/images/icon.png',
-                    color: Colors.white,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(28),
+                    child: Image.asset(
+                      'lib/assets/images/icon.png',
+                      fit: BoxFit.cover,
+                    ),
                   ),
                 ),
               ),
@@ -156,7 +163,7 @@ class _SplashScreenState extends State<SplashScreen>
                       Text(
                         'EARN • GROW • SUCCEED', // Different Tagline
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: Colors.white.withOpacity(0.8),
+                          color: Colors.white.withValues(alpha: 0.85),
                           letterSpacing: 3.0,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,

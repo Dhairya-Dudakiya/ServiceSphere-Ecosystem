@@ -1,7 +1,7 @@
 name: servicesphereagent
 description: "A new Flutter project."
 publish_to: "none"
-version: 1.0.1+4
+version: 1.1.0+5
 
 environment:
   sdk: ^3.9.2
@@ -42,21 +42,23 @@ flutter:
     - lib/assets/images/icon.png
 
 # --- LAUNCHER ICON CONFIG ---
-# Remove 'lib/' from these paths
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
-  image_path: "assets/images/logo.png"
+  remove_alpha_ios: true
+  image_path: "lib/assets/images/icon.png"
+  adaptive_icon_background: "#091815"
+  adaptive_icon_foreground: "lib/assets/images/icon_foreground.png"
   min_sdk_android: 21
   web:
     generate: true
-    image_path: "assets/images/logo.png"
-    background_color: "#hex_code"
-    theme_color: "#hex_code"
+    image_path: "lib/assets/images/icon.png"
+    background_color: "#091815"
+    theme_color: "#059669"
   windows:
     generate: true
-    image_path: "assets/images/logo.png"
+    image_path: "lib/assets/images/icon.png"
     icon_size: 48
   macos:
     generate: true
-    image_path: "assets/images/logo.png"
+    image_path: "lib/assets/images/icon.png"

@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:intl/intl.dart';
+import 'package:servicesphereagent/core/theme/app_theme.dart';
+import 'package:servicesphereagent/core/widgets/shimmer_box.dart';
 import 'job_details_screen.dart';
 
 class JobsFeedScreen extends StatefulWidget {
@@ -41,152 +43,93 @@ class _JobsFeedScreenState extends State<JobsFeedScreen> {
     return false;
   }
 
+  Future<void> _onRefresh() async {
+    await HapticFeedback.lightImpact();
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = AgentColors.of(context);
 
     return Scaffold(
-      backgroundColor: isDark
-          ? const Color(0xFF121212)
-          : const Color(0xFFF8F9FA),
-      body: CustomScrollView(
-        slivers: [
-          // ── APP BAR ──────────────────────────────────────────────────
-          SliverAppBar(
-            floating: true,
-            pinned: true,
-            snap: false,
-            elevation: 0,
-            scrolledUnderElevation: 1,
-            automaticallyImplyLeading: false,
-            backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
-            title: Text(
-              'Marketplace',
-              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.bold,
-                color: isDark ? Colors.white : Colors.black87,
+      backgroundColor: c.bg,
+      body: RefreshIndicator(
+        onRefresh: _onRefresh,
+        color: c.primary,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: BouncingScrollPhysics(),
+          ),
+          slivers: [
+            SliverAppBar(
+              floating: true,
+              pinned: true,
+              snap: false,
+              elevation: 0,
+              scrolledUnderElevation: 0.5,
+              automaticallyImplyLeading: false,
+              backgroundColor: c.surface,
+              title: Text(
+                'Marketplace',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 20,
+                  color: c.textPrimary,
+                ),
               ),
-            ),
-            bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(58),
-              child: Container(
-                height: 58,
-                decoration: BoxDecoration(
-                  border: Border(
-                    bottom: BorderSide(
-                      color: isDark
-                          ? Colors.white.withValues(alpha: 0.08)
-                          : const Color(0xFFEEEEEE),
-                    ),
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(56),
+                child: Container(
+                  height: 56,
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: c.border)),
+                  ),
+                  child: StreamBuilder<QuerySnapshot>(
+                    stream: FirebaseFirestore.instance
+                        .collection('categories')
+                        .snapshots(),
+                    builder: (context, catSnapshot) {
+                      final dynamicCats = (catSnapshot.data?.docs ?? [])
+                          .map((d) =>
+                              ((d.data() as Map)['name'] ?? '').toString().trim())
+                          .where((name) => name.isNotEmpty)
+                          .toList();
+                      final categoryNames = dynamicCats.isNotEmpty
+                          ? dynamicCats
+                          : _fallbackCategories;
+                      final filters = ['All', ...categoryNames, 'High Pay'];
+
+                      return ListView.separated(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 9,
+                        ),
+                        scrollDirection: Axis.horizontal,
+                        itemCount: filters.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (context, index) {
+                          final filter = filters[index];
+                          final isSelected = _selectedFilter == filter;
+                          return _FilterChip(
+                            c: c,
+                            label: filter,
+                            isSelected: isSelected,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _selectedFilter = filter);
+                            },
+                          );
+                        },
+                      );
+                    },
                   ),
                 ),
-                child: StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('categories')
-                      .snapshots(),
-                  builder: (context, catSnapshot) {
-                    final dynamicCats = (catSnapshot.data?.docs ?? [])
-                        .map((d) => ((d.data() as Map)['name'] ?? '').toString().trim())
-                        .where((name) => name.isNotEmpty)
-                        .toList();
-                    final categoryNames = dynamicCats.isNotEmpty
-                        ? dynamicCats
-                        : _fallbackCategories;
-                    final filters = ['All', ...categoryNames, 'High Pay'];
-
-                    return ListView.separated(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      scrollDirection: Axis.horizontal,
-                      itemCount: filters.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final filter = filters[index];
-                        final isSelected = _selectedFilter == filter;
-                        return _FilterChip(
-                          label: filter,
-                          isSelected: isSelected,
-                          onTap: () => setState(() => _selectedFilter = filter),
-                        );
-                      },
-                    );
-                  },
-                ),
               ),
             ),
-          ),
-
-          // ── JOB LIST ─────────────────────────────────────────────────
-          _JobFeedSliver(
-            selectedFilter: _selectedFilter,
-            matchesCategory: _matchesCategoryFilter,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// FILTER CHIP
-// ═══════════════════════════════════════════════════════════════════════════════
-
-class _FilterChip extends StatelessWidget {
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _FilterChip({
-    required this.label,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? theme.colorScheme.primary
-              : isDark
-              ? const Color(0xFF2A2A2A)
-              : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected
-                ? theme.colorScheme.primary
-                : isDark
-                ? Colors.white.withOpacity(0.1)
-                : Colors.grey.shade300,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isSelected) ...[
-              const Icon(Icons.check_rounded, color: Colors.white, size: 13),
-              const SizedBox(width: 4),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected
-                    ? Colors.white
-                    : isDark
-                    ? Colors.white70
-                    : Colors.black87,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                fontSize: 13,
-              ),
+            _JobFeedSliver(
+              selectedFilter: _selectedFilter,
+              matchesCategory: _matchesCategoryFilter,
             ),
           ],
         ),
@@ -195,9 +138,52 @@ class _FilterChip extends StatelessWidget {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// JOB FEED SLIVER — with nearby filtering
-// ═══════════════════════════════════════════════════════════════════════════════
+class _FilterChip extends StatelessWidget {
+  final AgentColors c;
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _FilterChip({
+    required this.c,
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? c.primary : c.surfaceElevated,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: isSelected ? c.primary : c.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isSelected) ...[
+              const Icon(Icons.check_rounded, color: Colors.white, size: 13),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                color: isSelected ? Colors.white : c.textSecondary,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _JobFeedSliver extends StatelessWidget {
   final String selectedFilter;
@@ -234,14 +220,21 @@ class _JobFeedSliver extends StatelessWidget {
               .limit(100)
               .snapshots(),
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const SliverFillRemaining(
-                child: Center(child: CircularProgressIndicator()),
+            if (snapshot.connectionState == ConnectionState.waiting &&
+                !snapshot.hasData) {
+              return SliverPadding(
+                padding: const EdgeInsets.all(16),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (_, __) => const JobSkeletonCard(),
+                    childCount: 4,
+                  ),
+                ),
               );
             }
 
             if (snapshot.hasError) {
-              return SliverFillRemaining(
+              return const SliverFillRemaining(
                 child: _FeedEmptyState(
                   icon: Icons.error_outline_rounded,
                   message: 'Something went wrong',
@@ -252,7 +245,6 @@ class _JobFeedSliver extends StatelessWidget {
 
             var docs = snapshot.data?.docs ?? [];
 
-            // Distance filter
             if (agentLat != null && agentLng != null) {
               docs = docs.where((doc) {
                 final data = doc.data() as Map<String, dynamic>;
@@ -269,7 +261,6 @@ class _JobFeedSliver extends StatelessWidget {
               }).toList();
             }
 
-            // Category / High Pay filter
             if (selectedFilter != 'All') {
               if (selectedFilter == 'High Pay') {
                 docs = docs.where((doc) {
@@ -306,6 +297,7 @@ class _JobFeedSliver extends StatelessWidget {
                   final data = doc.data() as Map<String, dynamic>;
                   return FeedJobCard(
                     jobData: data,
+                    currentAgentId: userId,
                     agentLat: agentLat,
                     agentLng: agentLng,
                     onTap: () => Navigator.push(
@@ -326,15 +318,12 @@ class _JobFeedSliver extends StatelessWidget {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// FEED JOB CARD
-// ═══════════════════════════════════════════════════════════════════════════════
-
 class FeedJobCard extends StatelessWidget {
   final Map<String, dynamic> jobData;
   final VoidCallback onTap;
   final double? agentLat;
   final double? agentLng;
+  final String? currentAgentId;
 
   const FeedJobCard({
     super.key,
@@ -342,20 +331,18 @@ class FeedJobCard extends StatelessWidget {
     required this.onTap,
     this.agentLat,
     this.agentLng,
+    this.currentAgentId,
   });
 
   String _getDistanceLabel() {
-    if (agentLat == null || agentLng == null) return '';
+    final lat = agentLat;
+    final lng = agentLng;
+    if (lat == null || lng == null) return '';
     final double? jobLat = (jobData['latitude'] as num?)?.toDouble();
     final double? jobLng = (jobData['longitude'] as num?)?.toDouble();
     if (jobLat == null || jobLng == null) return '';
 
-    final meters = Geolocator.distanceBetween(
-      agentLat!,
-      agentLng!,
-      jobLat,
-      jobLng,
-    );
+    final meters = Geolocator.distanceBetween(lat, lng, jobLat, jobLng);
 
     if (meters < 1000) {
       return '${meters.toStringAsFixed(0)}m away';
@@ -366,8 +353,7 @@ class FeedJobCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
+    final c = AgentColors.of(context);
 
     final String title = jobData['title'] ?? 'Untitled';
     final String category = jobData['category'] ?? 'General';
@@ -377,6 +363,10 @@ class FeedJobCard extends StatelessWidget {
     final Timestamp? timestamp = jobData['createdAt'];
     final String? imageUrl = jobData['imageUrl'];
     final distanceLabel = _getDistanceLabel();
+    final String preferredId =
+        (jobData['preferredAgentId'] ?? '').toString().trim();
+    final bool isDirect =
+        currentAgentId != null && preferredId == currentAgentId;
 
     String timeAgo = 'Just now';
     if (timestamp != null) {
@@ -391,17 +381,13 @@ class FeedJobCard extends StatelessWidget {
     }
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
+        color: c.surface,
         borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(isDark ? 0.3 : 0.05),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        border: Border.all(
+          color: isDirect ? c.primary.withValues(alpha: 0.48) : c.border,
+        ),
       ),
       child: Material(
         color: Colors.transparent,
@@ -412,7 +398,6 @@ class FeedJobCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Job image if exists
               if (imageUrl != null && imageUrl.isNotEmpty)
                 ClipRRect(
                   borderRadius: const BorderRadius.vertical(
@@ -420,39 +405,65 @@ class FeedJobCard extends StatelessWidget {
                   ),
                   child: Image.network(
                     imageUrl,
-                    height: 160,
+                    height: 156,
                     width: double.infinity,
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) => const SizedBox(),
                   ),
                 ),
-
               Padding(
-                padding: const EdgeInsets.all(18),
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Top row — category + time
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            category.toUpperCase(),
-                            style: TextStyle(
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 10,
-                              letterSpacing: 0.5,
-                            ),
+                        Flexible(
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  category.toUpperCase(),
+                                  style: TextStyle(
+                                    color: c.primary,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 10,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ),
+                              if (isDirect)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.teal.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    'DIRECT REQUEST',
+                                    style: TextStyle(
+                                      color: c.teal,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 10,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         Row(
@@ -460,23 +471,18 @@ class FeedJobCard extends StatelessWidget {
                             Icon(
                               Icons.access_time_rounded,
                               size: 11,
-                              color: Colors.grey[400],
+                              color: c.textMuted,
                             ),
                             const SizedBox(width: 3),
                             Text(
                               timeAgo,
-                              style: TextStyle(
-                                color: Colors.grey[400],
-                                fontSize: 12,
-                              ),
+                              style: TextStyle(color: c.textMuted, fontSize: 12),
                             ),
                           ],
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
-
-                    // Title + Price
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -484,9 +490,9 @@ class FeedJobCard extends StatelessWidget {
                           child: Text(
                             title,
                             style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? Colors.white : Colors.black87,
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
+                              color: c.textPrimary,
                             ),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -495,11 +501,11 @@ class FeedJobCard extends StatelessWidget {
                         const SizedBox(width: 8),
                         price > 0
                             ? Text(
-                                '₹ ${price.toStringAsFixed(0)}',
+                                '₹${price.toStringAsFixed(0)}',
                                 style: TextStyle(
-                                  fontSize: 20,
+                                  fontSize: 19,
                                   fontWeight: FontWeight.w800,
-                                  color: theme.colorScheme.primary,
+                                  color: c.primary,
                                 ),
                               )
                             : Container(
@@ -508,28 +514,26 @@ class FeedJobCard extends StatelessWidget {
                                   vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: Colors.orange.withOpacity(0.1),
+                                  color: c.amber.withValues(alpha: 0.14),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: const Text(
+                                child: Text(
                                   'Needs Quote',
                                   style: TextStyle(
-                                    color: Colors.orange,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
+                                    color: c.amber,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 11.5,
                                   ),
                                 ),
                               ),
                       ],
                     ),
-
-                    // Description
                     if (description.isNotEmpty) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 7),
                       Text(
                         description,
                         style: TextStyle(
-                          color: Colors.grey[500],
+                          color: c.textSecondary,
                           fontSize: 13,
                           height: 1.4,
                         ),
@@ -537,25 +541,22 @@ class FeedJobCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
-
                     const SizedBox(height: 14),
-                    const Divider(height: 1),
+                    Divider(height: 1, color: c.border),
                     const SizedBox(height: 12),
-
-                    // Footer — address + distance + view button
                     Row(
                       children: [
                         Icon(
                           Icons.location_on_outlined,
                           size: 13,
-                          color: Colors.grey[400],
+                          color: c.textMuted,
                         ),
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
                             address,
                             style: TextStyle(
-                              color: Colors.grey[500],
+                              color: c.textSecondary,
                               fontSize: 12,
                             ),
                             maxLines: 1,
@@ -570,15 +571,15 @@ class FeedJobCard extends StatelessWidget {
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.blue.withOpacity(0.1),
+                              color: c.accentBlue.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
                               distanceLabel,
-                              style: const TextStyle(
-                                color: Colors.blue,
+                              style: TextStyle(
+                                color: c.accentBlue,
                                 fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
@@ -586,21 +587,19 @@ class FeedJobCard extends StatelessWidget {
                         const SizedBox(width: 10),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
+                            horizontal: 13,
                             vertical: 7,
                           ),
                           decoration: BoxDecoration(
-                            color: isDark
-                                ? Colors.white.withOpacity(0.1)
-                                : Colors.black87,
+                            color: c.primary,
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: Text(
+                          child: const Text(
                             'View',
                             style: TextStyle(
-                              color: isDark ? Colors.white70 : Colors.white,
+                              color: Colors.white,
                               fontSize: 12,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
@@ -617,10 +616,6 @@ class FeedJobCard extends StatelessWidget {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// EMPTY STATE
-// ═══════════════════════════════════════════════════════════════════════════════
-
 class _FeedEmptyState extends StatelessWidget {
   final IconData icon;
   final String message;
@@ -634,6 +629,7 @@ class _FeedEmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AgentColors.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(40),
@@ -641,27 +637,28 @@ class _FeedEmptyState extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: Colors.grey.withOpacity(0.08),
+                color: c.surface,
                 shape: BoxShape.circle,
+                border: Border.all(color: c.border),
               ),
-              child: Icon(icon, size: 48, color: Colors.grey[300]),
+              child: Icon(icon, size: 42, color: c.textMuted),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
             Text(
               message,
               style: TextStyle(
-                color: Colors.grey[600],
-                fontWeight: FontWeight.w600,
+                color: c.textPrimary,
+                fontWeight: FontWeight.w700,
                 fontSize: 16,
               ),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               subMessage,
-              style: TextStyle(color: Colors.grey[400], fontSize: 13),
+              style: TextStyle(color: c.textSecondary, fontSize: 13),
               textAlign: TextAlign.center,
             ),
           ],

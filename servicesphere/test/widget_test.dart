@@ -1,30 +1,105 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:servicesphere/main.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:servicesphere/core/theme/app_theme.dart';
+import 'package:servicesphere/features/jobs/widgets/booking_card.dart';
+import 'package:servicesphere/features/jobs/widgets/job_status_timeline.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  setUpAll(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  testWidgets('JobStatusTimeline renders active lifecycle stages & hints', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildLight(ThemeData.light().textTheme),
+        home: const Scaffold(
+          body: Column(
+            children: [
+              JobStatusTimeline(
+                status: 'accepted',
+                paymentStatus: 'pending',
+              ),
+              JobStatusTimeline(
+                status: 'cancelled',
+                paymentStatus: 'pending',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    expect(find.text('Posted'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
+    expect(
+      find.text('Partner confirmed · Share Start Code upon arrival'),
+      findsOneWidget,
+    );
+    expect(find.text('This service request was cancelled'), findsOneWidget);
+  });
+
+  testWidgets('BookingCard renders Start Code & payment CTA in dark mode', (
+    WidgetTester tester,
+  ) async {
+    double? paidAmount;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.buildDark(ThemeData.dark().textTheme),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+                BookingCard(
+                  jobId: 'job-accepted-1',
+                  isProcessingPayment: false,
+                  onPayOnline: (_) {},
+                  data: const {
+                    'title': 'Kitchen Tap Repair',
+                    'category': 'Plumbing',
+                    'status': 'accepted',
+                    'paymentStatus': 'pending',
+                    'price': 450,
+                    'startOtp': '482910',
+                    'agentName': 'Rohan Verma',
+                    'agentRating': 4.8,
+                  },
+                ),
+                BookingCard(
+                  jobId: 'job-payment-2',
+                  isProcessingPayment: false,
+                  onPayOnline: (price) => paidAmount = price,
+                  data: const {
+                    'title': 'AC Gas Refill',
+                    'category': 'AC Repair',
+                    'status': 'in_progress',
+                    'paymentStatus': 'pending_payment',
+                    'price': 1200,
+                    'agentName': 'Aman Shah',
+                    'agentRating': 4.9,
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Kitchen Tap Repair'), findsOneWidget);
+    expect(find.text('START CODE'), findsOneWidget);
+    expect(find.text('482910'), findsOneWidget);
+    expect(find.text('Copy'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Pay ₹1200 Online'));
+    await tester.pump();
+    await tester.tap(find.text('Pay ₹1200 Online'));
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(paidAmount, 1200.0);
   });
 }

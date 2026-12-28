@@ -1,44 +1,59 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:servicesphere/core/theme/app_theme.dart';
+import 'package:servicesphere/core/widgets/shimmer_box.dart';
 import 'package:servicesphere/features/jobs/widgets/booking_card.dart';
 
 class MyBookingsScreen extends StatelessWidget {
   final String? highlightJobId;
   final int initialTabIndex;
+  final bool showBackButton;
+  final String? processingPaymentJobId;
+  final void Function({
+    required String jobId,
+    required String title,
+    required double price,
+  })? onPayOnline;
 
   const MyBookingsScreen({
     super.key,
     this.highlightJobId,
     this.initialTabIndex = 0,
+    this.showBackButton = true,
+    this.processingPaymentJobId,
+    this.onPayOnline,
   });
 
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF5F6FA);
-    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final c = ServiceSphereColors.of(context);
 
     return DefaultTabController(
       length: 3,
       initialIndex: initialTabIndex,
       child: Scaffold(
-        backgroundColor: bgColor,
+        backgroundColor: c.bg,
         appBar: AppBar(
+          automaticallyImplyLeading: showBackButton,
           title: Text(
             'My Bookings',
-            style: TextStyle(fontWeight: FontWeight.w800, color: textColor),
+            style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
           ),
-          backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
-          foregroundColor: textColor,
+          backgroundColor: c.surface,
+          foregroundColor: c.textPrimary,
           elevation: 0,
           centerTitle: true,
           bottom: TabBar(
-            labelColor: Theme.of(context).colorScheme.primary,
-            unselectedLabelColor: Colors.grey,
-            indicatorColor: Theme.of(context).colorScheme.primary,
-            labelStyle: const TextStyle(fontWeight: FontWeight.bold),
+            labelColor: c.primary,
+            unselectedLabelColor: c.textMuted,
+            indicatorColor: c.primary,
+            indicatorWeight: 2.5,
+            labelStyle: const TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 13.5,
+            ),
             tabs: const [
               Tab(text: 'Active'),
               Tab(text: 'Completed'),
@@ -55,12 +70,20 @@ class MyBookingsScreen extends StatelessWidget {
                     .orderBy('createdAt', descending: true)
                     .snapshots(),
                 builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(child: CircularProgressIndicator());
+                  if (snapshot.connectionState == ConnectionState.waiting &&
+                      !snapshot.hasData) {
+                    return ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: 3,
+                      itemBuilder: (_, __) => const BookingSkeletonCard(),
+                    );
                   }
                   if (snapshot.hasError) {
-                    return const Center(
-                      child: Text('Could not load bookings.'),
+                    return Center(
+                      child: Text(
+                        'Could not load bookings.',
+                        style: TextStyle(color: c.textSecondary),
+                      ),
                     );
                   }
 
@@ -84,6 +107,8 @@ class MyBookingsScreen extends StatelessWidget {
                         emptyIcon: Icons.calendar_today_outlined,
                         highlightJobId: highlightJobId,
                         showBookAgain: false,
+                        processingPaymentJobId: processingPaymentJobId,
+                        onPayOnline: onPayOnline,
                       ),
                       _BookingsTabList(
                         docs: completedDocs,
@@ -91,6 +116,8 @@ class MyBookingsScreen extends StatelessWidget {
                         emptyIcon: Icons.check_circle_outline_rounded,
                         highlightJobId: highlightJobId,
                         showBookAgain: true,
+                        processingPaymentJobId: processingPaymentJobId,
+                        onPayOnline: onPayOnline,
                       ),
                       _BookingsTabList(
                         docs: cancelledDocs,
@@ -98,6 +125,8 @@ class MyBookingsScreen extends StatelessWidget {
                         emptyIcon: Icons.cancel_outlined,
                         highlightJobId: highlightJobId,
                         showBookAgain: true,
+                        processingPaymentJobId: processingPaymentJobId,
+                        onPayOnline: onPayOnline,
                       ),
                     ],
                   );
@@ -114,6 +143,12 @@ class _BookingsTabList extends StatelessWidget {
   final IconData emptyIcon;
   final String? highlightJobId;
   final bool showBookAgain;
+  final String? processingPaymentJobId;
+  final void Function({
+    required String jobId,
+    required String title,
+    required double price,
+  })? onPayOnline;
 
   const _BookingsTabList({
     required this.docs,
@@ -121,47 +156,72 @@ class _BookingsTabList extends StatelessWidget {
     required this.emptyIcon,
     required this.highlightJobId,
     required this.showBookAgain,
+    this.processingPaymentJobId,
+    this.onPayOnline,
   });
 
   @override
   Widget build(BuildContext context) {
+    final c = ServiceSphereColors.of(context);
     if (docs.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(emptyIcon, size: 54, color: Colors.grey[400]),
-            const SizedBox(height: 12),
-            Text(
-              emptyMessage,
-              style: TextStyle(color: Colors.grey[500], fontSize: 15),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: c.border),
+                ),
+                child: Icon(emptyIcon, size: 42, color: c.textMuted),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                emptyMessage,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: c.textSecondary,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       itemCount: docs.length,
       itemBuilder: (context, index) {
         final doc = docs[index];
         final data = doc.data() as Map<String, dynamic>;
+        final title = (data['title'] ?? 'Service').toString();
         return BookingCard(
           key: ValueKey(doc.id),
           data: data,
           jobId: doc.id,
-          isProcessingPayment: false,
+          isProcessingPayment: processingPaymentJobId == doc.id,
           showBookAgain: showBookAgain,
           isHighlighted: highlightJobId == doc.id,
-          onPayOnline: (_) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Complete online payment from your Home screen Active Bookings.',
+          onPayOnline: (price) {
+            if (onPayOnline != null) {
+              onPayOnline!(jobId: doc.id, title: title, price: price);
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  behavior: SnackBarBehavior.floating,
+                  content: Text(
+                    'Open the Bookings tab on Home to complete online payment.',
+                  ),
                 ),
-              ),
-            );
+              );
+            }
           },
         );
       },
