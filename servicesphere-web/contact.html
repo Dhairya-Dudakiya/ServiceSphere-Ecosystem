@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Contact Us — ServiceSphere Support</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/png" href="assets/customer-icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="index.html" class="brand">
+        <img src="assets/customer-icon.png" alt="ServiceSphere Logo" />
+        <span>ServiceSphere</span>
+      </a>
+      <nav class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="index.html#pricing">Services &amp; Pricing</a>
+        <a href="privacy.html">Privacy Policy</a>
+        <a href="terms.html">Terms</a>
+        <a href="refund-policy.html">Refund Policy</a>
+        <a href="contact.html" class="nav-cta active">Contact Us</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="section-kicker">Customer &amp; Partner Support</div>
+        <h1>Contact Us</h1>
+        <p class="hero-lead" style="margin-bottom:0;">
+          Need help with a booking, partner onboarding, Razorpay payment, or account deletion? Reach us directly below.
+        </p>
+      </div>
+    </section>
+
+    <div class="container contact-grid">
+      <div class="card" style="padding:26px;">
+        <h2 style="font-size:1.25rem;font-weight:800;margin-bottom:14px;">Registered Business &amp; Support Details</h2>
+        <p style="margin-bottom:14px;"><strong>Platform Name:</strong> ServiceSphere</p>
+        <p style="margin-bottom:14px;"><strong>Founder of ServiceSphere:</strong> Dhairya Dudakiya</p>
+        <p style="margin-bottom:14px;"><strong>Location:</strong> Rajkot, Gujarat, India</p>
+        <p style="margin-bottom:14px;">
+          <strong>Support Email:</strong>
+          <a href="mailto:servicesphere.support@gmail.com" style="color:#60a5fa;font-weight:700;">servicesphere.support@gmail.com</a>
+        </p>
+        <p style="margin-bottom:14px;">
+          <strong>Phone Support:</strong>
+          <a href="tel:+918866538397" style="color:#60a5fa;font-weight:700;">+91 88665 38397</a>
+        </p>
+        <p style="margin-bottom:18px;"><strong>Support Hours:</strong> Monday – Saturday, 9:00 AM – 7:00 PM IST</p>
+        <div class="notice-box">
+          Payment disputes &amp; transaction queries receive priority responses within <strong>24 business hours</strong>.
+        </div>
+      </div>
+
+      <div class="card" style="padding:26px;">
+        <h2 style="font-size:1.25rem;font-weight:800;margin-bottom:14px;">Send a Support Message</h2>
+        <form id="supportForm">
+          <div class="form-field">
+            <label for="name">Your Name</label>
+            <input id="name" name="name" type="text" required placeholder="Enter your full name" />
+          </div>
+          <div class="form-field">
+            <label for="topic">Inquiry Topic</label>
+            <select id="topic" name="topic">
+              <option value="Booking Support">Booking Support</option>
+              <option value="Payment / Refund Query">Payment / Refund Query</option>
+              <option value="Partner KYC / Wallet">Partner KYC / Wallet</option>
+              <option value="Account Deletion Request">Account Deletion Request</option>
+              <option value="General Inquiry">General Inquiry</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="message">Message (Include Booking or Payment ID if applicable)</label>
+            <textarea id="message" name="message" rows="4" required placeholder="Describe how we can help..."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">Compose Support Email</button>
+          <p id="formNote" style="margin-top:10px;font-size:0.84rem;color:var(--text-secondary);display:none;"></p>
+        </form>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <div class="footer-title">ServiceSphere</div>
+          <p style="color:var(--text-secondary);font-size:0.88rem;max-width:340px;">
+            Hyperlocal home service marketplace connecting customers and verified local professionals across Android.
+          </p>
+        </div>
+        <div>
+          <div class="footer-title">Policies &amp; Support</div>
+          <div class="footer-links">
+            <a href="privacy.html">Privacy Policy</a>
+            <a href="terms.html">Terms &amp; Conditions</a>
+            <a href="refund-policy.html">Cancellation &amp; Refund Policy</a>
+            <a href="contact.html">Contact Us</a>
+          </div>
+        </div>
+        <div>
+          <div class="footer-title">Business &amp; Contact</div>
+          <div class="footer-links">
+            <span>Founder: Dhairya Dudakiya</span>
+            <span>Rajkot, Gujarat, India</span>
+            <a href="mailto:servicesphere.support@gmail.com">servicesphere.support@gmail.com</a>
+            <a href="tel:+918866538397">+91 88665 38397</a>
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>&copy; 2026 ServiceSphere (Dhairya Dudakiya). All rights reserved.</span>
+        <span>Developer Portfolio: <a href="https://dhairyadudakiya.in" style="color:#93c5fd;">dhairyadudakiya.in</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('supportForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var name = document.getElementById('name').value.trim();
+      var topic = document.getElementById('topic').value;
+      var msg = document.getElementById('message').value.trim();
+      var subject = encodeURIComponent('[ServiceSphere Support] ' + topic + ' - ' + name);
+      var body = encodeURIComponent('Name: ' + name + '\nTopic: ' + topic + '\n\n' + msg);
+      var note = document.getElementById('formNote');
+      note.textContent = 'Opening your email app addressed to servicesphere.support@gmail.com...';
+      note.style.display = 'block';
+      window.location.href = 'mailto:servicesphere.support@gmail.com?subject=' + subject + '&body=' + body;
+    });
+  </script>
+</body>
+</html>

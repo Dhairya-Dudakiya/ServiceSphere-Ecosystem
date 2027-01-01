@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,8 +10,10 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:pinput/pinput.dart';
+import 'package:servicesphereagent/core/services/agent_notification_service.dart';
 import 'package:servicesphereagent/core/theme/app_theme.dart';
 import 'package:servicesphereagent/features/chat/screens/chat_screen.dart';
+import 'package:servicesphereagent/features/jobs/models/job_bill_helper.dart';
 import 'package:servicesphereagent/features/jobs/widgets/partner_job_timeline.dart';
 
 class JobDetailsScreen extends StatefulWidget {
@@ -166,6 +169,14 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
         }
       });
 
+      unawaited(
+        AgentNotificationService().dispatchEvent(
+          event: 'new_quote',
+          jobId: widget.jobId,
+          amount: quotePrice,
+        ),
+      );
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -278,14 +289,170 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
     await HapticFeedback.mediumImpact();
     setState(() => _isLoading = true);
     try {
-      await FirebaseFirestore.instance
+      final jobRef = FirebaseFirestore.instance
           .collection('serviceRequests')
-          .doc(widget.jobId)
-          .update({'paymentStatus': 'pending_payment'});
+          .doc(widget.jobId);
+      final snap = await jobRef.get();
+      final bill = JobBillBreakdown.fromJobMap(
+        snap.data() ?? <String, dynamic>{},
+      );
+
+      if (bill.hasPendingApprovals && mounted) {
+        setState(() => _isLoading = false);
+        final c = AgentColors.of(context);
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: c.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+            title: Text(
+              'Pending Extra Work Approval',
+              style: TextStyle(
+                color: c.textPrimary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            content: Text(
+              'Customer has not approved ₹${bill.pendingExtraTotal.toStringAsFixed(0)} in extra work yet. If you request payment now, the customer can approve or decline it during checkout (currently ₹${bill.grandTotal.toStringAsFixed(0)} approved).',
+              style: TextStyle(color: c.textSecondary, height: 1.4),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Wait'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: c.primary,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Request Anyway'),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true) return;
+        setState(() => _isLoading = true);
+      }
+
+      await jobRef.update({'paymentStatus': 'pending_payment'});
+      unawaited(
+        AgentNotificationService().dispatchEvent(
+          event: 'payment_requested',
+          jobId: widget.jobId,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _showAddExtraWorkSheet(JobBillBreakdown bill) async {
+    final item = await showModalBottomSheet<ExtraWorkItem>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const AddExtraWorkSheet(),
+    );
+
+    if (item == null || !mounted) return;
+    await _addExtraWorkItem(item);
+  }
+
+  Future<void> _addExtraWorkItem(ExtraWorkItem item) async {
+    setState(() => _isLoading = true);
+    try {
+      final jobRef = FirebaseFirestore.instance
+          .collection('serviceRequests')
+          .doc(widget.jobId);
+
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final snap = await transaction.get(jobRef);
+        if (!snap.exists) throw Exception('Job not found.');
+        final data = snap.data() ?? <String, dynamic>{};
+        final breakdown = JobBillBreakdown.fromJobMap(data);
+        final updatedList = [...breakdown.items, item]
+            .map((e) => e.toMap())
+            .toList();
+
+        transaction.update(jobRef, {
+          if ((data['basePrice'] ?? 0) == 0) 'basePrice': breakdown.basePrice,
+          'extraWorkItems': updatedList,
+          'hasPendingExtraWork': true,
+        });
+      });
+
+      unawaited(
+        AgentNotificationService().dispatchEvent(
+          event: 'extra_work_added',
+          jobId: widget.jobId,
+          extraTitle: item.title,
+        ),
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Sent "${item.title}" (+₹${item.amount.toStringAsFixed(0)}) to customer for approval.',
+            ),
+            backgroundColor: AgentColors.of(context).primary,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not add extra work: $e'),
+            backgroundColor: AgentColors.of(context).red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _removeExtraWorkItem(String itemId) async {
+    setState(() => _isLoading = true);
+    try {
+      final jobRef = FirebaseFirestore.instance
+          .collection('serviceRequests')
+          .doc(widget.jobId);
+
+      await FirebaseFirestore.instance.runTransaction((transaction) async {
+        final snap = await transaction.get(jobRef);
+        if (!snap.exists) return;
+        final data = snap.data() ?? <String, dynamic>{};
+        final breakdown = JobBillBreakdown.fromJobMap(data);
+        final updatedItems =
+            breakdown.items.where((i) => i.id != itemId).toList();
+        final newApproved = updatedItems
+            .where((i) => i.isApproved)
+            .fold<double>(0.0, (acc, i) => acc + i.amount);
+        final hasPending = updatedItems.any((i) => i.isPending);
+
+        transaction.update(jobRef, {
+          'extraWorkItems': updatedItems.map((e) => e.toMap()).toList(),
+          'price': breakdown.basePrice + newApproved,
+          'hasPendingExtraWork': hasPending,
+        });
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not remove item: $e')),
         );
       }
     } finally {
@@ -327,6 +494,12 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
       if (!mounted) return null;
 
       if (response.data['success'] == true) {
+        unawaited(
+          AgentNotificationService().dispatchEvent(
+            event: type == 'start' ? 'job_started' : 'job_completed',
+            jobId: widget.jobId,
+          ),
+        );
         await HapticFeedback.mediumImpact();
         if (sheetContext.mounted) Navigator.pop(sheetContext);
         if (!mounted) return null;
@@ -358,6 +531,12 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
         if (!mounted) return null;
 
         if (fallbackError == null) {
+          unawaited(
+            AgentNotificationService().dispatchEvent(
+              event: type == 'start' ? 'job_started' : 'job_completed',
+              jobId: widget.jobId,
+            ),
+          );
           await HapticFeedback.mediumImpact();
           if (sheetContext.mounted) Navigator.pop(sheetContext);
           if (!mounted) return null;
@@ -704,6 +883,9 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
         final String description = data['description'] ?? 'No description.';
         final String address = data['address'] ?? 'No location';
         final double price = (data['price'] ?? 0).toDouble();
+        final bill = JobBillBreakdown.fromJobMap(data);
+        final double displayPrice =
+            bill.grandTotal > 0 ? bill.grandTotal : price;
         final String category = data['category'] ?? 'General';
         final String customerName = data['customerName'] ?? 'Customer';
         final String status = data['status'] ?? 'pending';
@@ -935,8 +1117,8 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              price > 0
-                                  ? '₹${price.toStringAsFixed(0)}'
+                              displayPrice > 0
+                                  ? '₹${displayPrice.toStringAsFixed(0)}'
                                   : 'Open for Quotes',
                               style: const TextStyle(
                                 color: Colors.white,
@@ -946,9 +1128,11 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              price > 0
-                                  ? 'Confirmed Job Amount'
-                                  : 'Submit your competitive price',
+                              bill.hasAddOns
+                                  ? 'Base ₹${bill.basePrice.toStringAsFixed(0)} + Approved Add-ons ₹${bill.approvedExtraTotal.toStringAsFixed(0)}'
+                                  : (displayPrice > 0
+                                      ? 'Confirmed Job Amount'
+                                      : 'Submit your competitive price'),
                               style: const TextStyle(
                                 color: Colors.white70,
                                 fontSize: 12.5,
@@ -1086,6 +1270,15 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
                           ],
                         ),
                       ),
+                      if (status == 'in_progress' || bill.hasAddOns) ...[
+                        const SizedBox(height: 20),
+                        _buildExtraWorkSection(
+                          c: c,
+                          bill: bill,
+                          canEdit:
+                              status == 'in_progress' && paymentStatus != 'paid',
+                        ),
+                      ],
                       const SizedBox(height: 28),
                     ],
                   ),
@@ -1188,7 +1381,7 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
           return _buildPrimaryButton(
             label: 'Quote Your Price',
             color: c.primary,
-            icon: Icons.attach_money_rounded,
+            icon: Icons.currency_rupee_rounded,
             onPressed: _showQuoteDialog,
           );
         },
@@ -1346,6 +1539,227 @@ class _JobDetailsScreenState extends State<JobDetailsScreen> {
         fontWeight: FontWeight.w800,
         color: c.textSecondary,
       ),
+    );
+  }
+
+  Widget _buildExtraWorkSection({
+    required AgentColors c,
+    required JobBillBreakdown bill,
+    required bool canEdit,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _buildSectionHeader(c, 'Work & Expense Breakdown'),
+            if (canEdit)
+              TextButton.icon(
+                onPressed: _isLoading
+                    ? null
+                    : () => _showAddExtraWorkSheet(bill),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: Icon(Icons.add_circle_outline_rounded, size: 17, color: c.primary),
+                label: Text(
+                  'Add Extra Work',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                    color: c.primary,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: c.border),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Base Accepted Quote',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                  Text(
+                    '₹${bill.basePrice.toStringAsFixed(0)}',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              if (!bill.hasAddOns) ...[
+                const SizedBox(height: 10),
+                Text(
+                  canEdit
+                      ? 'Customer asked for extra repairs or parts on-site? Tap "Add Extra Work" so the full bill stays protected in-app.'
+                      : 'No extra add-ons logged for this visit.',
+                  style: TextStyle(fontSize: 12, color: c.textMuted, height: 1.35),
+                ),
+              ] else ...[
+                Divider(height: 22, color: c.border),
+                ...bill.items.map((item) {
+                  final Color statusColor = item.isApproved
+                      ? c.primary
+                      : (item.isDeclined ? c.red : c.amber);
+                  final String statusLabel = item.isApproved
+                      ? 'Approved'
+                      : (item.isDeclined ? 'Declined' : 'Awaiting Customer');
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.title,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.textPrimary,
+                                  decoration: item.isDeclined
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: statusColor.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      statusLabel,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: statusColor,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      item.category,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: c.textMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (item.notes.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  item.notes,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '+₹${item.amount.toStringAsFixed(0)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                                color: item.isDeclined
+                                    ? c.textMuted
+                                    : c.textPrimary,
+                              ),
+                            ),
+                            if (canEdit && !item.isApproved)
+                              GestureDetector(
+                                onTap: _isLoading
+                                    ? null
+                                    : () => _removeExtraWorkItem(item.id),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    'Remove',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.red,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                Divider(height: 18, color: c.border),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Approved Total',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      '₹${bill.grandTotal.toStringAsFixed(0)}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                        color: c.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1849,6 +2263,185 @@ class _OtpVerificationSheetState extends State<_OtpVerificationSheet> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Stateful modal bottom sheet for Partners to log on-site extra work or
+/// material costs so controllers dispose cleanly only after the close animation.
+class AddExtraWorkSheet extends StatefulWidget {
+  const AddExtraWorkSheet({super.key});
+
+  @override
+  State<AddExtraWorkSheet> createState() => _AddExtraWorkSheetState();
+}
+
+class _AddExtraWorkSheetState extends State<AddExtraWorkSheet> {
+  final TextEditingController _titleCtrl = TextEditingController();
+  final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _notesCtrl = TextEditingController();
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  String _selectedCategory = 'Additional Work';
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _amountCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    final amount = double.parse(_amountCtrl.text.trim());
+    FocusManager.instance.primaryFocus?.unfocus();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    Navigator.of(context).pop(
+      ExtraWorkItem(
+        id: 'ext_$nowMs',
+        title: _titleCtrl.text.trim(),
+        category: _selectedCategory,
+        notes: _notesCtrl.text.trim(),
+        amount: amount,
+        status: 'pending_approval',
+        addedAtMs: nowMs,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AgentColors.of(context);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+        decoration: BoxDecoration(
+          color: c.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border(top: BorderSide(color: c.borderStrong)),
+        ),
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: c.borderStrong,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Add Extra Work or Expense',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Customer will review and approve this add-on on their Checkout screen.',
+                  style: TextStyle(fontSize: 12.5, color: c.textSecondary),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    'Additional Work',
+                    'Parts & Materials',
+                  ].map((cat) {
+                    final active = _selectedCategory == cat;
+                    return ChoiceChip(
+                      label: Text(cat),
+                      selected: active,
+                      onSelected: (_) =>
+                          setState(() => _selectedCategory = cat),
+                      selectedColor: c.primary.withValues(alpha: 0.16),
+                      backgroundColor: c.surfaceElevated,
+                      side: BorderSide(color: active ? c.primary : c.border),
+                      labelStyle: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: active ? c.primary : c.textSecondary,
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _titleCtrl,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Work / Item Description',
+                    hintText: 'e.g. Sofa leg repair or Lock replacement',
+                    prefixIcon: Icon(Icons.build_outlined, size: 20),
+                  ),
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Enter work or item description'
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _amountCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'Extra Amount (₹)',
+                    hintText: 'e.g. 350',
+                    prefixIcon: Icon(Icons.currency_rupee_rounded, size: 20),
+                  ),
+                  validator: (v) {
+                    final parsed = double.tryParse((v ?? '').trim()) ?? 0;
+                    if (parsed < 1) return 'Enter at least ₹1';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _notesCtrl,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Notes / Breakdown (Optional)',
+                    hintText: 'Material details or time estimate',
+                    prefixIcon: Icon(Icons.notes_rounded, size: 20),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: _submit,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: c.primary,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Text(
+                      'Send to Customer for Approval',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

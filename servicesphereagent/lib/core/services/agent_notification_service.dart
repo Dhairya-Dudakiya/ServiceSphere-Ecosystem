@@ -1,9 +1,13 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:servicesphereagent/core/services/payment_gateway_service.dart';
 import 'package:servicesphereagent/features/auth/screens/agent_profile_setup_screen.dart';
 import 'package:servicesphereagent/features/jobs/screens/job_details_screen.dart';
 import 'package:servicesphereagent/firebase_options.dart';
@@ -39,12 +43,16 @@ class AgentNotificationService {
   factory AgentNotificationService() => _instance;
   AgentNotificationService._internal();
 
-  final _firebaseMessaging = FirebaseMessaging.instance;
+  FirebaseMessaging get _firebaseMessaging => FirebaseMessaging.instance;
   final _localNotifications = FlutterLocalNotificationsPlugin();
+  final Map<String, int> _recentAlerts = <String, int>{};
   bool _initialized = false;
 
   Future<void> initNotifications() async {
-    if (_initialized) return;
+    if (_initialized) {
+      await syncToken();
+      return;
+    }
     _initialized = true;
 
     FirebaseMessaging.onBackgroundMessage(
@@ -71,13 +79,11 @@ class AgentNotificationService {
       sound: true,
     );
 
-    await _syncCurrentAgentToken();
-    _firebaseMessaging.onTokenRefresh.listen((token) {
-      _saveTokenForCurrentAgent(token);
-    });
+    await syncToken();
+    _firebaseMessaging.onTokenRefresh.listen(_saveTokenForCurrentAgent);
     FirebaseAuth.instance.authStateChanges().listen((user) {
       if (user != null) {
-        _syncCurrentAgentToken();
+        syncToken();
       }
     });
 
@@ -100,10 +106,14 @@ class AgentNotificationService {
     }
   }
 
-  Future<void> _syncCurrentAgentToken() async {
+  /// Syncs the Partner device token to `agents/{uid}.fcmToken` whenever the
+  /// profile document exists.
+  Future<void> syncToken() async {
+    if (Firebase.apps.isEmpty || FirebaseAuth.instance.currentUser == null) {
+      return;
+    }
     try {
       final token = await _firebaseMessaging.getToken();
-      debugPrint('🔥 Agent FCM TOKEN: $token');
       if (token != null && token.isNotEmpty) {
         await _saveTokenForCurrentAgent(token);
       }
@@ -124,6 +134,46 @@ class AgentNotificationService {
       }
     } catch (e) {
       debugPrint('Failed to save agent FCM token: $e');
+    }
+  }
+
+  /// Sends a server-triggered real FCM push via `servicesphere-payment-api`
+  /// so background/closed customer apps receive notifications immediately.
+  Future<void> dispatchEvent({
+    required String event,
+    String? jobId,
+    double? amount,
+    String? extraTitle,
+    String? preview,
+  }) async {
+    if (Firebase.apps.isEmpty) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    try {
+      final config = await PaymentGatewayService().resolveConfig();
+      if (config.apiBaseUrl.isEmpty) return;
+
+      final idToken = await user.getIdToken();
+      await http
+          .post(
+            Uri.parse('${config.apiBaseUrl}/notify-event'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: jsonEncode({
+              'event': event,
+              if (jobId != null && jobId.isNotEmpty) 'jobId': jobId,
+              if (amount != null) 'amount': amount,
+              if (extraTitle != null && extraTitle.isNotEmpty)
+                'extraTitle': extraTitle,
+              if (preview != null && preview.isNotEmpty) 'preview': preview,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+    } catch (e) {
+      debugPrint('Agent push dispatch skipped ($event): $e');
     }
   }
 
@@ -203,12 +253,16 @@ class AgentNotificationService {
   Future<void> showLocalNotification(RemoteMessage message) async {
     final notification = message.notification;
     if (notification == null) return;
+    final jobId = message.data['jobId']?.toString() ?? '';
+    final type = message.data['type']?.toString() ?? '';
+    final dedup = type.isNotEmpty ? '$jobId|$type' : null;
 
     await showSystemAlert(
-      id: notification.hashCode,
+      id: (dedup ?? notification.hashCode.toString()).hashCode & 0x7fffffff,
       title: notification.title ?? 'ServiceSphere Agent',
       body: notification.body ?? '',
-      jobId: message.data['jobId']?.toString(),
+      jobId: jobId,
+      dedupKey: dedup,
     );
   }
 
@@ -217,9 +271,24 @@ class AgentNotificationService {
     required String body,
     String? jobId,
     int? id,
+    String? dedupKey,
   }) async {
+    if (dedupKey != null && dedupKey.isNotEmpty) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final lastShown = _recentAlerts[dedupKey];
+      if (lastShown != null && (now - lastShown) < 15000) {
+        return;
+      }
+      _recentAlerts[dedupKey] = now;
+      _recentAlerts.removeWhere((_, ts) => (now - ts) > 60000);
+    }
+
+    final resolvedId =
+        id ??
+        (dedupKey ?? '$title|${jobId ?? ''}').hashCode & 0x7fffffff;
+
     await _localNotifications.show(
-      id ?? DateTime.now().millisecondsSinceEpoch.remainder(1 << 30),
+      resolvedId,
       title,
       body,
       NotificationDetails(

@@ -1,23 +1,28 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:servicesphere/core/services/notification_service.dart';
 import 'package:servicesphere/core/theme/app_theme.dart';
 import 'package:servicesphere/core/utils/otp_helper.dart';
 import 'package:servicesphere/features/booking/book_service_screen.dart';
 import 'package:servicesphere/features/chat/chat_screen.dart';
+import 'package:servicesphere/features/jobs/models/job_bill_helper.dart';
+import 'package:servicesphere/features/jobs/screens/booking_checkout_screen.dart';
+import 'package:servicesphere/features/jobs/screens/service_bill_screen.dart';
 import 'package:servicesphere/features/jobs/widgets/job_status_timeline.dart';
 import 'package:servicesphere/features/rating/rate_agent_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Shared booking card rendered in both [HomeScreen] and [MyBookingsScreen].
 /// Supports 5-step timeline, multi-quote comparison, one-tap copy double-OTP,
-/// Razorpay/Cash checkout, after-work proof photos, and one-tap re-booking.
+/// itemized checkout routing, after-work proof photos, and one-tap re-booking.
 class BookingCard extends StatefulWidget {
   final Map<String, dynamic> data;
   final String jobId;
-  final bool isProcessingPayment;
-  final ValueChanged<double> onPayOnline;
+  final VoidCallback? onOpenCheckout;
   final bool showBookAgain;
   final bool isHighlighted;
 
@@ -25,8 +30,7 @@ class BookingCard extends StatefulWidget {
     super.key,
     required this.data,
     required this.jobId,
-    required this.isProcessingPayment,
-    required this.onPayOnline,
+    this.onOpenCheckout,
     this.showBookAgain = false,
     this.isHighlighted = false,
   });
@@ -88,6 +92,12 @@ class _BookingCardState extends State<BookingCard> {
           .collection('serviceRequests')
           .doc(widget.jobId)
           .update(updates);
+      unawaited(
+        NotificationService().dispatchEvent(
+          event: 'quote_accepted',
+          jobId: widget.jobId,
+        ),
+      );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -147,11 +157,13 @@ class _BookingCardState extends State<BookingCard> {
       final existingStartOtp = widget.data['startOtp']?.toString() ?? '';
       final existingEndOtp = widget.data['endOtp']?.toString() ?? '';
 
+      final double acceptedPrice = (quoteData['price'] ?? 0).toDouble();
       final batch = FirebaseFirestore.instance.batch();
       batch.update(jobRef, {
         'status': 'accepted',
         'acceptedAt': FieldValue.serverTimestamp(),
-        'price': (quoteData['price'] ?? 0).toDouble(),
+        'price': acceptedPrice,
+        'basePrice': acceptedPrice,
         'agentId': quoteData['agentId'] ?? quoteDocId,
         'agentName': quoteData['agentName'] ?? 'Agent',
         'agentPhone': quoteData['agentPhone'] ?? '',
@@ -161,6 +173,12 @@ class _BookingCardState extends State<BookingCard> {
       });
       batch.update(quoteRef, {'status': 'accepted'});
       await batch.commit();
+      unawaited(
+        NotificationService().dispatchEvent(
+          event: 'quote_accepted',
+          jobId: widget.jobId,
+        ),
+      );
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -338,6 +356,8 @@ class _BookingCardState extends State<BookingCard> {
     final status = (widget.data['status'] ?? 'pending').toString();
     final paymentStatus = (widget.data['paymentStatus'] ?? 'pending').toString();
     final price = (widget.data['price'] ?? 0).toDouble();
+    final bill = JobBillBreakdown.fromJobMap(widget.data);
+    final double displayPrice = bill.grandTotal > 0 ? bill.grandTotal : price;
     final int quoteCount = (widget.data['quoteCount'] as num?)?.toInt() ?? 0;
     final Timestamp? timestamp = widget.data['createdAt'];
     final Timestamp? scheduledTs = widget.data['scheduledTime'];
@@ -485,23 +505,32 @@ class _BookingCardState extends State<BookingCard> {
                     const SizedBox(height: 8),
                     if (status == 'pending_approval')
                       Text(
-                        '₹${price.toStringAsFixed(0)}',
+                        '₹${displayPrice.toStringAsFixed(0)}',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
                           color: c.indigo,
                         ),
                       )
-                    else if (price > 0)
+                    else if (displayPrice > 0) ...[
                       Text(
-                        '₹${price.toStringAsFixed(0)}',
+                        '₹${displayPrice.toStringAsFixed(0)}',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
                           color: c.textPrimary,
                         ),
-                      )
-                    else
+                      ),
+                      if (bill.approvedExtraTotal > 0)
+                        Text(
+                          '+₹${bill.approvedExtraTotal.toStringAsFixed(0)} add-ons',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: c.emerald,
+                          ),
+                        ),
+                    ] else
                       Text(
                         'Awaiting quote',
                         style: TextStyle(
@@ -550,8 +579,15 @@ class _BookingCardState extends State<BookingCard> {
           if (completionImageUrl != null && completionImageUrl.isNotEmpty)
             _buildCompletionPhotoSection(context, c, completionImageUrl),
 
-          if (status == 'in_progress' && paymentStatus == 'pending_payment')
-            _buildPaymentSection(c, price),
+          if (status == 'in_progress' &&
+              paymentStatus != 'paid' &&
+              (paymentStatus == 'pending_payment' || bill.hasPendingApprovals))
+            _buildCheckoutEntrySection(
+              context,
+              c,
+              bill: bill,
+              paymentStatus: paymentStatus,
+            ),
 
           if (status == 'in_progress' && paymentStatus == 'paid')
             hasEndOtp
@@ -568,6 +604,54 @@ class _BookingCardState extends State<BookingCard> {
                     'Generating Completion Code...',
                     c.emerald,
                   ),
+
+          if (status != 'cancelled' &&
+              (paymentStatus == 'paid' || status == 'completed') &&
+              displayPrice > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ServiceBillScreen(
+                          jobId: widget.jobId,
+                          jobData: widget.data,
+                        ),
+                      ),
+                    );
+                  },
+                  icon: Icon(
+                    Icons.picture_as_pdf_rounded,
+                    size: 18,
+                    color: c.primary,
+                  ),
+                  label: Text(
+                    'Download Bill (PDF) · ₹${displayPrice.toStringAsFixed(0)}',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      color: c.primary,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: c.primary.withValues(alpha: 0.06),
+                    side: BorderSide(color: c.primary.withValues(alpha: 0.35)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                ),
+              ),
+            ),
 
           // ── AGENT INFO SECTION ─────────────────────────────────────────
           if ((status == 'accepted' ||
@@ -1147,74 +1231,99 @@ class _BookingCardState extends State<BookingCard> {
     );
   }
 
-  Widget _buildPaymentSection(ServiceSphereColors c, double price) {
+  void _openCheckoutScreen(BuildContext context) {
+    if (widget.onOpenCheckout != null) {
+      widget.onOpenCheckout!();
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BookingCheckoutScreen(
+          jobId: widget.jobId,
+          initialData: widget.data,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCheckoutEntrySection(
+    BuildContext context,
+    ServiceSphereColors c, {
+    required JobBillBreakdown bill,
+    required String paymentStatus,
+  }) {
+    final bool hasPending = bill.hasPendingApprovals;
+    final bool paymentRequested = paymentStatus == 'pending_payment';
+    final Color accent = hasPending ? c.amber : c.teal;
+
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: c.isDark ? 0.14 : 0.08),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: accent.withValues(alpha: 0.35)),
+      ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: widget.isProcessingPayment
-                  ? null
-                  : () {
-                      HapticFeedback.mediumImpact();
-                      widget.onPayOnline(price);
-                    },
-              icon: widget.isProcessingPayment
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
-                      ),
-                    )
-                  : const Icon(Icons.security_rounded, size: 18),
-              label: Text(
-                'Pay ₹${price.toStringAsFixed(0)} Online',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15.5,
+          Row(
+            children: [
+              Icon(
+                hasPending
+                    ? Icons.add_task_rounded
+                    : Icons.receipt_long_rounded,
+                size: 18,
+                color: accent,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  hasPending
+                      ? 'Extra Work Added (+₹${bill.pendingExtraTotal.toStringAsFixed(0)} awaiting approval)'
+                      : (bill.hasAddOns
+                          ? 'Base ₹${bill.basePrice.toStringAsFixed(0)} + Add-ons ₹${bill.approvedExtraTotal.toStringAsFixed(0)}'
+                          : 'Work proof ready · Review itemized bill'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.textPrimary,
+                  ),
                 ),
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: c.teal,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-            ),
+            ],
           ),
           const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () async {
-                await HapticFeedback.mediumImpact();
-                await FirebaseFirestore.instance
-                    .collection('serviceRequests')
-                    .doc(widget.jobId)
-                    .update({
-                  'paymentStatus': 'paid',
-                  'paymentMethod': 'cash',
-                });
+            child: ElevatedButton.icon(
+              onPressed: () {
+                HapticFeedback.mediumImpact();
+                _openCheckoutScreen(context);
               },
-              icon: const Icon(Icons.payments_rounded, size: 18),
-              label: const Text(
-                'Pay with Cash',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+              icon: Icon(
+                paymentRequested
+                    ? Icons.security_rounded
+                    : Icons.fact_check_rounded,
+                size: 18,
               ),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: c.teal,
-                side: BorderSide(color: c.teal, width: 1.5),
-                padding: const EdgeInsets.symmetric(vertical: 14),
+              label: Text(
+                hasPending && !paymentRequested
+                    ? 'Review Extra Work (+₹${bill.pendingExtraTotal.toStringAsFixed(0)})'
+                    : 'Review Bill & Checkout · ₹${bill.grandTotal.toStringAsFixed(0)}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 14.5,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 13),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(13),
                 ),
               ),
             ),

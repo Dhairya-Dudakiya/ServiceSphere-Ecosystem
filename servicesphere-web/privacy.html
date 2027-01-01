@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — ServiceSphere</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/png" href="assets/customer-icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="index.html" class="brand">
+        <img src="assets/customer-icon.png" alt="ServiceSphere Logo" />
+        <span>ServiceSphere</span>
+      </a>
+      <nav class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="index.html#pricing">Services &amp; Pricing</a>
+        <a href="privacy.html" class="active">Privacy Policy</a>
+        <a href="terms.html">Terms</a>
+        <a href="refund-policy.html">Refund Policy</a>
+        <a href="contact.html" class="nav-cta">Contact Us</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="section-kicker">Legal &amp; Data Safety</div>
+        <h1>Privacy Policy</h1>
+        <p class="hero-lead" style="margin-bottom:0;">
+          Last updated: December 31, 2026 · Applies to <strong>ServiceSphere</strong> (<code>com.servicesphere.user</code>) and <strong>ServiceSphere Agent</strong> (<code>com.servicesphere.agent</code>).
+        </p>
+      </div>
+    </section>
+
+    <div class="container">
+      <article class="legal-card">
+        <h2>1. Information We Collect</h2>
+        <p>ServiceSphere ("we", "our"; Dhairya Dudakiya, Founder of ServiceSphere) collects only the information necessary to connect customers with verified local service partners and fulfill home-service bookings:</p>
+        <ul>
+          <li><strong>Account &amp; Profile Details:</strong> Name, email address, phone number, profile photo (when signing in via Email or Google Sign-In), and Partner skill category or KYC documents for Partner verification.</li>
+          <li><strong>Location Information:</strong> Approximate and precise GPS coordinates (with your permission) to pin service addresses, match nearby professionals, and coordinate visits.</li>
+          <li><strong>Booking &amp; Media Data:</strong> Service descriptions, chat messages between assigned customer and partner, dual OTP visit verification timestamps, and work proof photos uploaded to Cloud Storage.</li>
+          <li><strong>Notifications &amp; Payment References:</strong> Firebase Cloud Messaging (FCM) device tokens for job alerts and Razorpay transaction references (<code>razorpayPaymentId</code> / <code>orderId</code>). <strong>We never store your card numbers, CVV, bank PINs, or UPI PINs on our servers.</strong></li>
+        </ul>
+
+        <h2>2. How We Use Your Information</h2>
+        <ul>
+          <li>To authenticate users, match service requests with nearby Partners, and display live booking milestones.</li>
+          <li>To send real-time notifications about quotes, job status updates, OTP codes, and payment receipts.</li>
+          <li>To verify Service Partner identities (KYC) and review withdrawal requests or support disputes.</li>
+          <li>To maintain security, prevent fraudulent bookings, and improve reliability across Android devices.</li>
+        </ul>
+
+        <h2>3. Third-Party Services &amp; Data Sharing</h2>
+        <p>We do not sell your personal information. Necessary data is processed only through trusted infrastructure providers:</p>
+        <ul>
+          <li><strong>Google Firebase:</strong> Authentication, Cloud Firestore database, Cloud Storage, and Cloud Messaging (FCM).</li>
+          <li><strong>Razorpay:</strong> Online checkout processing via UPI, cards, and netbanking under Razorpay's PCI-DSS security standards.</li>
+          <li><strong>Mapping &amp; Geocoding:</strong> OpenStreetMap tiles and Android Geocoding for pinning and displaying service addresses.</li>
+        </ul>
+
+        <h2>4. Data Retention &amp; Security</h2>
+        <p>Account and booking records are encrypted in transit via HTTPS/TLS and protected with role-based Firebase Security Rules so customers and partners only access bookings relevant to their accounts.</p>
+
+        <h2>5. Account &amp; Data Deletion Requests</h2>
+        <p>You may request complete deletion of your ServiceSphere Customer or Partner account and associated personal records at any time:</p>
+        <ul>
+          <li>Email <a href="mailto:servicesphere.support@gmail.com" style="color:#60a5fa;">servicesphere.support@gmail.com</a> with the subject <strong>"Account Deletion Request"</strong> from your registered email address (or mention your registered phone number).</li>
+          <li>Verified deletion requests are processed within <strong>7 business days</strong>, except transaction records required for accounting or dispute compliance.</li>
+        </ul>
+
+        <h2>6. Contact Regarding Privacy</h2>
+        <p>Questions or concerns about this Privacy Policy may be sent to <strong>Dhairya Dudakiya</strong> at <a href="mailto:servicesphere.support@gmail.com" style="color:#60a5fa;">servicesphere.support@gmail.com</a> or <a href="tel:+918866538397" style="color:#60a5fa;">+91 88665 38397</a> (Rajkot, Gujarat, India).</p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <div class="footer-title">ServiceSphere</div>
+          <p style="color:var(--text-secondary);font-size:0.88rem;max-width:340px;">
+            Hyperlocal home service marketplace connecting customers and verified local professionals across Android.
+          </p>
+        </div>
+        <div>
+          <div class="footer-title">Policies &amp; Support</div>
+          <div class="footer-links">
+            <a href="privacy.html">Privacy Policy</a>
+            <a href="terms.html">Terms &amp; Conditions</a>
+            <a href="refund-policy.html">Cancellation &amp; Refund Policy</a>
+            <a href="contact.html">Contact Us</a>
+          </div>
+        </div>
+        <div>
+          <div class="footer-title">Business &amp; Contact</div>
+          <div class="footer-links">
+            <span>Founder: Dhairya Dudakiya</span>
+            <span>Rajkot, Gujarat, India</span>
+            <a href="mailto:servicesphere.support@gmail.com">servicesphere.support@gmail.com</a>
+            <a href="tel:+918866538397">+91 88665 38397</a>
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>&copy; 2026 ServiceSphere (Dhairya Dudakiya). All rights reserved.</span>
+        <span>Developer Portfolio: <a href="https://dhairyadudakiya.in" style="color:#93c5fd;">dhairyadudakiya.in</a></span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -81,76 +81,14 @@ class _AgentLoginScreenState extends State<AgentLoginScreen> {
   }
 
   Future<void> _openResetSheet() async {
-    final c = AgentColors.of(context);
-    final resetController = TextEditingController(
-      text: _emailController.text.trim(),
-    );
-
     final email = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(ctx).viewInsets.bottom,
-        ),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
-          decoration: BoxDecoration(
-            color: c.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            border: Border(top: BorderSide(color: c.borderStrong)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: c.borderStrong,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Reset Partner Password',
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  color: c.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Enter your partner email and we will send a password reset link.',
-                style: TextStyle(color: c.textSecondary, fontSize: 13),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: resetController,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'Partner Email',
-                  prefixIcon: Icon(Icons.email_outlined),
-                ),
-              ),
-              const SizedBox(height: 18),
-              ElevatedButton(
-                onPressed: () =>
-                    Navigator.pop(ctx, resetController.text.trim()),
-                child: const Text('Send Reset Link'),
-              ),
-            ],
-          ),
-        ),
-      ),
+      builder: (_) =>
+          _AgentResetPasswordSheet(initialEmail: _emailController.text.trim()),
     );
 
-    resetController.dispose();
     if (email == null || email.isEmpty || !email.contains('@')) {
       if (email != null && mounted) {
         _showMessage('Please enter a valid email address.', isError: false);
@@ -334,12 +272,15 @@ class _AgentLoginScreenState extends State<AgentLoginScreen> {
                   children: [
                     const PartnerGoogleMarkBadge(size: 20),
                     const SizedBox(width: 10),
-                    Text(
-                      'Continue with Google',
-                      style: TextStyle(
-                        color: c.textPrimary,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14.5,
+                    Flexible(
+                      child: Text(
+                        'Continue with Google',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: c.textPrimary,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14.5,
+                        ),
                       ),
                     ),
                   ],
@@ -421,6 +362,93 @@ class _BenefitLine extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _AgentResetPasswordSheet extends StatefulWidget {
+  final String initialEmail;
+
+  const _AgentResetPasswordSheet({required this.initialEmail});
+
+  @override
+  State<_AgentResetPasswordSheet> createState() =>
+      _AgentResetPasswordSheetState();
+}
+
+class _AgentResetPasswordSheetState extends State<_AgentResetPasswordSheet> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialEmail,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AgentColors.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+        decoration: BoxDecoration(
+          color: c.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border(top: BorderSide(color: c.borderStrong)),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: c.borderStrong,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Reset Partner Password',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: c.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Enter your partner email and we will send a password reset link.',
+                style: TextStyle(color: c.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _controller,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(
+                  labelText: 'Partner Email',
+                  prefixIcon: Icon(Icons.email_outlined),
+                ),
+              ),
+              const SizedBox(height: 18),
+              ElevatedButton(
+                onPressed: () {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  Navigator.of(context).pop(_controller.text.trim());
+                },
+                child: const Text('Send Reset Link'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

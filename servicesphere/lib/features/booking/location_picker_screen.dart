@@ -4,7 +4,12 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 
 class LocationPickerScreen extends StatefulWidget {
-  const LocationPickerScreen({super.key});
+  final bool autoLocateOnStart;
+
+  const LocationPickerScreen({
+    super.key,
+    this.autoLocateOnStart = true,
+  });
 
   @override
   State<LocationPickerScreen> createState() => _LocationPickerScreenState();
@@ -15,52 +20,57 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
 
   // Default Location: New Delhi placeholder until GPS settles
   LatLng _selectedLocation = const LatLng(28.6139, 77.2090);
-  bool _isLoadingLocation = true;
+  late bool _isLoadingLocation = widget.autoLocateOnStart;
   bool _isSatelliteView = false;
 
   @override
   void initState() {
     super.initState();
-    _determinePosition();
+    if (widget.autoLocateOnStart) {
+      _determinePosition();
+    }
   }
 
   Future<void> _determinePosition() async {
+    if (!mounted) return;
     setState(() => _isLoadingLocation = true);
-    bool serviceEnabled;
-    LocationPermission permission;
-
-    serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      setState(() => _isLoadingLocation = false);
-      return;
-    }
-
-    permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) {
-        setState(() => _isLoadingLocation = false);
+    try {
+      final bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) setState(() => _isLoadingLocation = false);
         return;
       }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          if (mounted) setState(() => _isLoadingLocation = false);
+          return;
+        }
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        if (mounted) setState(() => _isLoadingLocation = false);
+        return;
+      }
+
+      final Position position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.best,
+        ),
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _selectedLocation = LatLng(position.latitude, position.longitude);
+        _isLoadingLocation = false;
+      });
+
+      _mapController.move(_selectedLocation, 18.0);
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingLocation = false);
     }
-
-    if (permission == LocationPermission.deniedForever) {
-      setState(() => _isLoadingLocation = false);
-      return;
-    }
-
-    // 🔥 FIX 1: Forced HIGH ACCURACY GPS lock
-    Position position = await Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.best,
-    );
-
-    setState(() {
-      _selectedLocation = LatLng(position.latitude, position.longitude);
-      _isLoadingLocation = false;
-    });
-
-    // 🔥 FIX 2: Zoomed all the way in to 18.0 (Building/Street level)
-    _mapController.move(_selectedLocation, 18.0);
   }
 
   @override
@@ -83,8 +93,8 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
               fontSize: 18),
         ),
         backgroundColor: isDark
-            ? const Color(0xFF121212).withOpacity(0.85)
-            : Colors.white.withOpacity(0.9),
+            ? const Color(0xFF121212).withValues(alpha: 0.85)
+            : Colors.white.withValues(alpha: 0.9),
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
@@ -103,11 +113,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
               initialCenter: _selectedLocation,
               initialZoom: 18.0, // Start very close
               onPositionChanged: (position, hasGesture) {
-                if (position.center != null) {
-                  _selectedLocation = position.center!;
-                }
+                _selectedLocation = position.center;
               },
-              // 🔥 FIX 3: Tap-to-Snap! Tapping anywhere moves the center pin exactly there
+              // Tap-to-Snap: Tapping anywhere moves the center pin exactly there
               onTap: (tapPosition, point) {
                 setState(() {
                   _selectedLocation = point;
@@ -118,7 +126,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
             children: [
               TileLayer(
                 urlTemplate: mapUrlTemplate,
-                userAgentPackageName: 'com.example.servicesphere',
+                userAgentPackageName: 'com.servicesphere.user',
               ),
             ],
           ),
@@ -137,7 +145,8 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                       border: Border.all(color: Colors.white, width: 3),
                       boxShadow: [
                         BoxShadow(
-                            color: theme.colorScheme.primary.withOpacity(0.4),
+                            color: theme.colorScheme.primary
+                                .withValues(alpha: 0.4),
                             blurRadius: 12,
                             offset: const Offset(0, 6)),
                       ],
@@ -212,7 +221,8 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                 borderRadius: BorderRadius.circular(24),
                 boxShadow: [
                   BoxShadow(
-                      color: Colors.black.withOpacity(isDark ? 0.4 : 0.06),
+                      color: Colors.black
+                          .withValues(alpha: isDark ? 0.4 : 0.06),
                       blurRadius: 20,
                       offset: const Offset(0, 8)),
                 ],
@@ -249,7 +259,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
 
           if (_isLoadingLocation)
             Container(
-              color: Colors.black.withOpacity(0.4),
+              color: Colors.black.withValues(alpha: 0.4),
               child: const Center(child: CircularProgressIndicator()),
             ),
         ],

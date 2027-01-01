@@ -3,7 +3,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:servicespherehq/core/theme/app_theme.dart';
-import 'package:servicespherehq/features/auth/screens/admin_login_screen.dart';
 import 'package:servicespherehq/features/dashboard/screens/executive_overview_tab.dart';
 import 'package:servicespherehq/features/finance/screens/finance_hub_screen.dart';
 import 'package:servicespherehq/features/job/screens/jobs_hub_screen.dart';
@@ -66,10 +65,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     if (confirm != true) return;
 
     await FirebaseAuth.instance.signOut();
-    if (mounted) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const AdminLoginScreen()),
-      );
+    if (mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
     }
   }
 

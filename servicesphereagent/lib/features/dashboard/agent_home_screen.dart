@@ -27,7 +27,8 @@ class AgentHomeScreen extends StatefulWidget {
   State<AgentHomeScreen> createState() => _AgentHomeScreenState();
 }
 
-class _AgentHomeScreenState extends State<AgentHomeScreen> {
+class _AgentHomeScreenState extends State<AgentHomeScreen>
+    with WidgetsBindingObserver {
   final User? _user = FirebaseAuth.instance.currentUser;
   int _selectedIndex = 0;
 
@@ -41,10 +42,19 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
   bool _hasLoadedAssignedJobs = false;
   final Map<String, String> _assignedJobStatuses = {};
   final Map<String, String> _assignedPaymentStatuses = {};
+  DateTime _lastResumedAt = DateTime.now();
+
+  bool get _isForegroundReady {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return false;
+    return DateTime.now().difference(_lastResumedAt) >=
+        const Duration(seconds: 3);
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadAgentRating();
     _startLocationUpdates();
     AgentNotificationService().initNotifications();
@@ -52,7 +62,16 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _lastResumedAt = DateTime.now();
+      AgentNotificationService().syncToken();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _locationSubscription?.cancel();
     _openJobsAlertSub?.cancel();
     _assignedJobsAlertSub?.cancel();
@@ -81,11 +100,14 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
             }
             final title = (data['title'] ?? 'New Service Request').toString();
             final bool isDirect = preferredId == user.uid;
-            AgentNotificationService().showSystemAlert(
-              title: isDirect ? 'Direct Request For You!' : 'New Job Available',
-              body: '$title • Tap to view & quote',
-              jobId: change.doc.id,
-            );
+            if (_isForegroundReady) {
+              AgentNotificationService().showSystemAlert(
+                title: isDirect ? 'Direct Request For You!' : 'New Job Available',
+                body: '$title • Tap to view & quote',
+                jobId: change.doc.id,
+                dedupKey: '${change.doc.id}|new_job',
+              );
+            }
           }
         });
 
@@ -118,20 +140,26 @@ class _AgentHomeScreenState extends State<AgentHomeScreen> {
             if ((change.type == DocumentChangeType.added ||
                     (prevStatus != null && prevStatus != newStatus)) &&
                 newStatus == 'accepted') {
-              AgentNotificationService().showSystemAlert(
-                title: 'Quote Accepted!',
-                body:
-                    "${data['customerName'] ?? 'Customer'} confirmed '$title'.",
-                jobId: jobId,
-              );
+              if (_isForegroundReady) {
+                AgentNotificationService().showSystemAlert(
+                  title: 'Quote Accepted!',
+                  body:
+                      "${data['customerName'] ?? 'Customer'} confirmed '$title'.",
+                  jobId: jobId,
+                  dedupKey: '$jobId|quote_accepted',
+                );
+              }
             } else if (prevPaymentStatus != null &&
                 prevPaymentStatus != 'paid' &&
                 newPaymentStatus == 'paid') {
-              AgentNotificationService().showSystemAlert(
-                title: 'Customer Paid!',
-                body: "Payment verified for '$title'. Ask for Completion OTP.",
-                jobId: jobId,
-              );
+              if (_isForegroundReady) {
+                AgentNotificationService().showSystemAlert(
+                  title: 'Customer Paid!',
+                  body: "Payment verified for '$title'. Ask for Completion OTP.",
+                  jobId: jobId,
+                  dedupKey: '$jobId|payment_received',
+                );
+              }
             }
 
             _assignedJobStatuses[jobId] = newStatus;

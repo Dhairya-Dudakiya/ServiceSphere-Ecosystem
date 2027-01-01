@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:servicesphereagent/core/services/payment_gateway_service.dart';
 import 'package:servicesphereagent/core/theme/app_theme.dart';
 import 'package:servicesphereagent/features/auth/screens/agent_login_screen.dart';
 import 'package:servicesphereagent/features/auth/screens/agent_profile_setup_screen.dart';
 import 'package:servicesphereagent/features/auth/screens/agent_signup_screen.dart';
 import 'package:servicesphereagent/features/auth/services/auth_services.dart';
+import 'package:servicesphereagent/features/jobs/models/job_bill_helper.dart';
+import 'package:servicesphereagent/features/jobs/screens/job_details_screen.dart'
+    show AddExtraWorkSheet;
 import 'package:servicesphereagent/features/dashboard/agent_home_screen.dart'
     as dashboard;
 import 'package:servicesphereagent/features/jobs/widgets/job_card_widget.dart';
@@ -271,4 +275,84 @@ void main() {
     expect(savedCategory, 'Plumber');
     expect(tester.takeException(), isNull);
   });
+
+  test('Partner JobBillBreakdown & PaymentGatewayService live config', () {
+    expect(PaymentGatewayService.liveKeyId, 'rzp_live_UIktlQvqdyTrL7');
+
+    final bill = JobBillBreakdown.fromJobMap({
+      'basePrice': 500,
+      'price': 850,
+      'extraWorkItems': [
+        {'id': '1', 'title': 'Sofa Repair', 'amount': 350, 'status': 'approved'},
+        {'id': '2', 'title': 'Bed Hinge', 'amount': 250, 'status': 'pending_approval'},
+      ],
+    });
+    expect(bill.basePrice, 500);
+    expect(bill.approvedExtraTotal, 350);
+    expect(bill.pendingExtraTotal, 250);
+    expect(bill.grandTotal, 850);
+    expect(bill.hasPendingApprovals, isTrue);
+  });
+
+  testWidgets(
+    'AddExtraWorkSheet submits & completes exit transition without controller disposal exceptions',
+    (WidgetTester tester) async {
+      ExtraWorkItem? submittedItem;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    submittedItem = await showModalBottomSheet<ExtraWorkItem>(
+                      context: ctx,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => const AddExtraWorkSheet(),
+                    );
+                  },
+                  child: const Text('Open Extra Work Sheet'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Extra Work Sheet'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Parts & Materials'));
+      await tester.pump();
+
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'Sofa leg hinge repair',
+      );
+      await tester.enterText(
+        find.byType(TextFormField).at(1),
+        '450',
+      );
+      await tester.enterText(
+        find.byType(TextFormField).at(2),
+        '2 heavy hinges replaced',
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(find.text('Send to Customer for Approval'));
+      await tester.tap(find.text('Send to Customer for Approval'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(submittedItem, isNotNull);
+      expect(submittedItem!.title, 'Sofa leg hinge repair');
+      expect(submittedItem!.category, 'Parts & Materials');
+      expect(submittedItem!.amount, 450.0);
+      expect(submittedItem!.notes, '2 heavy hinges replaced');
+      expect(submittedItem!.status, 'pending_approval');
+    },
+  );
 }

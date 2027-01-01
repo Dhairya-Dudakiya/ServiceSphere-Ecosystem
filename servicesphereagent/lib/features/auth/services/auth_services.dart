@@ -96,10 +96,12 @@ class AgentAuthService {
     required String email,
     required String password,
   }) async {
-    return _auth.signInWithEmailAndPassword(
+    final cred = await _auth.signInWithEmailAndPassword(
       email: email.trim(),
       password: password.trim(),
     );
+    await AgentNotificationService().syncToken();
+    return cred;
   }
 
   Future<UserCredential> signInWithGoogle() async {
@@ -158,6 +160,7 @@ class AgentAuthService {
       }
       if (updates.isNotEmpty) {
         await agentRef.set(updates, SetOptions(merge: true));
+    await AgentNotificationService().syncToken();
       }
     }
 
@@ -204,6 +207,7 @@ class AgentAuthService {
     };
 
     await agentRef.set(payload, SetOptions(merge: true));
+    await AgentNotificationService().syncToken();
   }
 
   Future<void> markProfileSetupSkipped({
@@ -228,6 +232,7 @@ class AgentAuthService {
         'address': address.trim(),
     };
     await agentRef.set(updates, SetOptions(merge: true));
+    await AgentNotificationService().syncToken();
 
     final summary = remainingItems.isEmpty
         ? 'your partner details'

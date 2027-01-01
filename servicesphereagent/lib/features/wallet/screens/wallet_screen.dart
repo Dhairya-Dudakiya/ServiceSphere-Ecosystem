@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:servicesphereagent/core/services/payment_gateway_service.dart';
 import 'package:servicesphereagent/core/theme/app_theme.dart';
 import 'package:servicesphereagent/core/widgets/shimmer_box.dart';
 
@@ -16,11 +17,12 @@ class WalletScreen extends StatefulWidget {
 
 class _WalletScreenState extends State<WalletScreen> {
   final User? _user = FirebaseAuth.instance.currentUser;
+  final PaymentGatewayService _paymentGateway = PaymentGatewayService();
   late Razorpay _razorpay;
 
   double _pendingAmount = 0;
-
-  static const String _razorpayKey = 'rzp_test_SgeGtd2j5DHeOf';
+  String? _activeOrderId;
+  bool _isBusy = false;
 
   @override
   void initState() {
@@ -29,6 +31,7 @@ class _WalletScreenState extends State<WalletScreen> {
     _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _onPaymentSuccess);
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _onPaymentError);
     _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _onExternalWallet);
+    _paymentGateway.warmUp();
   }
 
   @override
@@ -37,61 +40,66 @@ class _WalletScreenState extends State<WalletScreen> {
     super.dispose();
   }
 
-  void _onPaymentSuccess(PaymentSuccessResponse response) async {
-    final user = _user;
-    if (user == null) return;
+  Future<void> _onPaymentSuccess(PaymentSuccessResponse response) async {
+    final double chargedAmount = _pendingAmount;
+    final String orderId =
+        (response.orderId ?? _activeOrderId ?? '').trim();
+    final String paymentId = (response.paymentId ?? '').trim();
+    final String signature = (response.signature ?? '').trim();
 
+    _pendingAmount = 0;
+    _activeOrderId = null;
+
+    if (orderId.isEmpty || paymentId.isEmpty || signature.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Missing Razorpay order verification details. Contact support if debited.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (mounted) setState(() => _isBusy = true);
     try {
-      final batch = FirebaseFirestore.instance.batch();
-
-      final agentRef = FirebaseFirestore.instance
-          .collection('agents')
-          .doc(user.uid);
-      batch.update(agentRef, {
-        'walletBalance': FieldValue.increment(_pendingAmount),
-      });
-
-      final txRef = FirebaseFirestore.instance
-          .collection('walletTransactions')
-          .doc();
-      batch.set(txRef, {
-        'agentId': user.uid,
-        'amount': _pendingAmount,
-        'type': 'credit',
-        'description': 'Wallet Recharge via Razorpay',
-        'razorpayPaymentId': response.paymentId ?? '',
-        'razorpayOrderId': response.orderId ?? '',
-        'timestamp': FieldValue.serverTimestamp(),
-        'status': 'success',
-      });
-
-      await batch.commit();
+      await _paymentGateway.verifyPayment(
+        purpose: 'wallet_recharge',
+        orderId: orderId,
+        paymentId: paymentId,
+        signature: signature,
+      );
 
       if (mounted) {
-        _showSuccessSheet(_pendingAmount, response.paymentId ?? '');
+        _showSuccessSheet(chargedAmount, paymentId);
       }
     } catch (e) {
-      debugPrint('Error crediting wallet: $e');
+      debugPrint('Error verifying wallet recharge: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Payment received but wallet update failed. Contact support. '
-              'Payment ID: ${response.paymentId}',
+              'Payment captured ($paymentId) but server verification failed: '
+              '${e.toString().replaceAll('Exception:', '').trim()}',
             ),
             backgroundColor: Colors.orange,
             duration: const Duration(seconds: 6),
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
     }
-
-    _pendingAmount = 0;
   }
 
   void _onPaymentError(PaymentFailureResponse response) {
     _pendingAmount = 0;
+    _activeOrderId = null;
     if (mounted) {
+      setState(() => _isBusy = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -105,113 +113,72 @@ class _WalletScreenState extends State<WalletScreen> {
 
   void _onExternalWallet(ExternalWalletResponse response) {
     _pendingAmount = 0;
+    _activeOrderId = null;
     if (mounted) {
+      setState(() => _isBusy = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Processing via ${response.walletName}...')),
       );
     }
   }
 
-  void _startPayment(double amount) {
+  Future<void> _startPayment(double amount) async {
     final user = _user;
-    if (user == null) return;
+    if (user == null || _isBusy) return;
 
-    _pendingAmount = amount;
-
-    final options = {
-      'key': _razorpayKey,
-      'amount': (amount * 100).toInt(),
-      'name': 'ServiceSphere',
-      'description': 'Wallet Recharge ₹${amount.toInt()}',
-      'prefill': {
-        'email': user.email ?? '',
-        'contact': user.phoneNumber ?? '',
-      },
-      'theme': {'color': '#059669'},
-      'modal': {'confirm_close': true, 'animation': true},
-    };
-
+    setState(() => _isBusy = true);
     try {
+      final order = await _paymentGateway.createOrder(
+        purpose: 'wallet_recharge',
+        amount: amount,
+      );
+
+      _pendingAmount = amount;
+      _activeOrderId = order.orderId;
+
+      final options = {
+        'key': order.keyId,
+        'order_id': order.orderId,
+        'amount': order.amountInPaise,
+        'currency': order.currency,
+        'name': 'ServiceSphere',
+        'description': 'Wallet Recharge ₹${amount.toInt()}',
+        'prefill': {
+          'email': user.email ?? '',
+          'contact': user.phoneNumber ?? '',
+        },
+        'theme': {'color': '#059669'},
+        'modal': {'confirm_close': true, 'animation': true},
+      };
+
       _razorpay.open(options);
     } catch (e) {
-      debugPrint('Razorpay open error: $e');
+      _pendingAmount = 0;
+      _activeOrderId = null;
+      debugPrint('Razorpay wallet payment error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not open payment screen. Try again.'),
+          SnackBar(
+            content: Text(
+              e.toString().replaceAll('Exception:', '').trim(),
+            ),
             backgroundColor: Colors.red,
           ),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
-  void _showCustomAmountDialog() {
-    final c = AgentColors.of(context);
-    final controller = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-
-    showDialog(
+  Future<void> _showCustomAmountDialog() async {
+    final amount = await showDialog<double>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: c.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: c.border),
-        ),
-        title: Text(
-          'Enter Amount',
-          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
-        ),
-        content: Form(
-          key: formKey,
-          child: TextFormField(
-            controller: controller,
-            keyboardType: TextInputType.number,
-            autofocus: true,
-            decoration: InputDecoration(
-              prefixText: '₹ ',
-              hintText: 'Enter amount',
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            validator: (v) {
-              if (v == null || v.isEmpty) return 'Enter an amount';
-              final amount = double.tryParse(v);
-              if (amount == null) return 'Invalid amount';
-              if (amount < 10) return 'Minimum recharge is ₹10';
-              if (amount > 50000) return 'Maximum recharge is ₹50,000';
-              return null;
-            },
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (formKey.currentState!.validate()) {
-                final amount = double.parse(controller.text);
-                Navigator.pop(ctx);
-                _startPayment(amount);
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: c.primary,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: const Text('Proceed'),
-          ),
-        ],
-      ),
+      builder: (_) => const _CustomAmountDialog(),
     );
+    if (amount != null && mounted) {
+      _startPayment(amount);
+    }
   }
 
   void _showSuccessSheet(double amount, String paymentId) {
@@ -1094,6 +1061,90 @@ class _WithdrawBottomSheetState extends State<_WithdrawBottomSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _CustomAmountDialog extends StatefulWidget {
+  const _CustomAmountDialog();
+
+  @override
+  State<_CustomAmountDialog> createState() => _CustomAmountDialogState();
+}
+
+class _CustomAmountDialogState extends State<_CustomAmountDialog> {
+  final TextEditingController _controller = TextEditingController();
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AgentColors.of(context);
+    return AlertDialog(
+      backgroundColor: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: c.border),
+      ),
+      title: Text(
+        'Enter Amount',
+        style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
+      ),
+      content: Form(
+        key: _formKey,
+        child: TextFormField(
+          controller: _controller,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: InputDecoration(
+            prefixText: '₹ ',
+            hintText: 'Enter amount',
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          validator: (v) {
+            if (v == null || v.isEmpty) return 'Enter an amount';
+            final amount = double.tryParse(v);
+            if (amount == null) return 'Invalid amount';
+            if (amount < 10) return 'Minimum recharge is ₹10';
+            if (amount > 50000) return 'Maximum recharge is ₹50,000';
+            return null;
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            if (_formKey.currentState!.validate()) {
+              final amount = double.parse(_controller.text.trim());
+              FocusManager.instance.primaryFocus?.unfocus();
+              Navigator.of(context).pop(amount);
+            }
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: c.primary,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          child: const Text('Proceed'),
+        ),
+      ],
     );
   }
 }

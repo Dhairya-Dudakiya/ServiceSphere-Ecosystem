@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
+import 'package:servicesphere/core/services/notification_service.dart';
 
 class ChatScreen extends StatefulWidget {
   final String jobId;
@@ -57,6 +60,14 @@ class _ChatScreenState extends State<ChatScreen> {
         'senderId': _currentUserId,
         'timestamp': FieldValue.serverTimestamp(),
       });
+
+      unawaited(
+        NotificationService().dispatchEvent(
+          event: 'chat_message',
+          jobId: widget.jobId,
+          preview: messageText,
+        ),
+      );
 
       Future.delayed(const Duration(milliseconds: 100), () {
         if (_scrollController.hasClients) {
@@ -185,7 +196,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.04),
+                  color: Colors.black.withValues(alpha: 0.04),
                   blurRadius: 4,
                   offset: const Offset(0, -1),
                 ),
@@ -270,7 +281,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 2,
             offset: const Offset(0, 1),
           ),
@@ -313,7 +324,7 @@ class _ChatScreenState extends State<ChatScreen> {
           if (!isMe) ...[
             CircleAvatar(
               radius: 14,
-              backgroundColor: primaryColor.withOpacity(0.15),
+              backgroundColor: primaryColor.withValues(alpha: 0.15),
               child: Text(
                 widget.otherUserName.isNotEmpty
                     ? widget.otherUserName[0].toUpperCase()

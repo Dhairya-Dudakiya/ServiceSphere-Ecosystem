@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'core/config/hq_access_config.dart';
 import 'core/theme/app_theme.dart';
 import 'firebase_options.dart';
 
@@ -33,9 +34,16 @@ class ServiceSphereAdminApp extends StatelessWidget {
             );
           }
           if (snapshot.hasData) {
-            return const AdminDashboardScreen();
+            final user = snapshot.data;
+            if (user != null &&
+                HqAccessConfig.isAuthorizedFounderEmail(user.email)) {
+              return AdminDashboardScreen(key: ValueKey('hq_dash_${user.uid}'));
+            }
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              FirebaseAuth.instance.signOut();
+            });
           }
-          return const AdminLoginScreen();
+          return const AdminLoginScreen(key: ValueKey('hq_login'));
         },
       ),
     );

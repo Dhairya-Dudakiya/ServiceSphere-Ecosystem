@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
+import 'package:servicesphereagent/core/services/agent_notification_service.dart';
 
 class ChatScreen extends StatefulWidget {
   final String jobId;
@@ -57,6 +60,14 @@ class _ChatScreenState extends State<ChatScreen> {
             'senderId': _currentUserId,
             'timestamp': FieldValue.serverTimestamp(),
           });
+
+      unawaited(
+        AgentNotificationService().dispatchEvent(
+          event: 'chat_message',
+          jobId: widget.jobId,
+          preview: messageText,
+        ),
+      );
 
       // Scroll to latest message after send
       Future.delayed(const Duration(milliseconds: 100), () {
@@ -169,7 +180,7 @@ class _ChatScreenState extends State<ChatScreen> {
               color: isDark ? const Color(0xFF2D2D2D) : Colors.white,
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
+                  color: Colors.black.withValues(alpha: 0.05),
                   blurRadius: 4,
                   offset: const Offset(0, -1),
                 ),
@@ -246,7 +257,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 2,
             offset: const Offset(0, 1),
           ),

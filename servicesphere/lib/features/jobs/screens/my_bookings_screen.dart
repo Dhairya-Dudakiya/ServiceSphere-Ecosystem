@@ -9,20 +9,12 @@ class MyBookingsScreen extends StatelessWidget {
   final String? highlightJobId;
   final int initialTabIndex;
   final bool showBackButton;
-  final String? processingPaymentJobId;
-  final void Function({
-    required String jobId,
-    required String title,
-    required double price,
-  })? onPayOnline;
 
   const MyBookingsScreen({
     super.key,
     this.highlightJobId,
     this.initialTabIndex = 0,
     this.showBackButton = true,
-    this.processingPaymentJobId,
-    this.onPayOnline,
   });
 
   @override
@@ -107,8 +99,6 @@ class MyBookingsScreen extends StatelessWidget {
                         emptyIcon: Icons.calendar_today_outlined,
                         highlightJobId: highlightJobId,
                         showBookAgain: false,
-                        processingPaymentJobId: processingPaymentJobId,
-                        onPayOnline: onPayOnline,
                       ),
                       _BookingsTabList(
                         docs: completedDocs,
@@ -116,8 +106,6 @@ class MyBookingsScreen extends StatelessWidget {
                         emptyIcon: Icons.check_circle_outline_rounded,
                         highlightJobId: highlightJobId,
                         showBookAgain: true,
-                        processingPaymentJobId: processingPaymentJobId,
-                        onPayOnline: onPayOnline,
                       ),
                       _BookingsTabList(
                         docs: cancelledDocs,
@@ -125,8 +113,6 @@ class MyBookingsScreen extends StatelessWidget {
                         emptyIcon: Icons.cancel_outlined,
                         highlightJobId: highlightJobId,
                         showBookAgain: true,
-                        processingPaymentJobId: processingPaymentJobId,
-                        onPayOnline: onPayOnline,
                       ),
                     ],
                   );
@@ -143,12 +129,6 @@ class _BookingsTabList extends StatelessWidget {
   final IconData emptyIcon;
   final String? highlightJobId;
   final bool showBookAgain;
-  final String? processingPaymentJobId;
-  final void Function({
-    required String jobId,
-    required String title,
-    required double price,
-  })? onPayOnline;
 
   const _BookingsTabList({
     required this.docs,
@@ -156,8 +136,6 @@ class _BookingsTabList extends StatelessWidget {
     required this.emptyIcon,
     required this.highlightJobId,
     required this.showBookAgain,
-    this.processingPaymentJobId,
-    this.onPayOnline,
   });
 
   @override
@@ -201,28 +179,12 @@ class _BookingsTabList extends StatelessWidget {
       itemBuilder: (context, index) {
         final doc = docs[index];
         final data = doc.data() as Map<String, dynamic>;
-        final title = (data['title'] ?? 'Service').toString();
         return BookingCard(
           key: ValueKey(doc.id),
           data: data,
           jobId: doc.id,
-          isProcessingPayment: processingPaymentJobId == doc.id,
           showBookAgain: showBookAgain,
           isHighlighted: highlightJobId == doc.id,
-          onPayOnline: (price) {
-            if (onPayOnline != null) {
-              onPayOnline!(jobId: doc.id, title: title, price: price);
-            } else {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  behavior: SnackBarBehavior.floating,
-                  content: Text(
-                    'Open the Bookings tab on Home to complete online payment.',
-                  ),
-                ),
-              );
-            }
-          },
         );
       },
     );

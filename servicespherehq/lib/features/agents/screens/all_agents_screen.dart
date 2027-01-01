@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:servicespherehq/core/config/hq_access_config.dart';
+import 'package:servicespherehq/core/services/payment_gateway_service.dart';
 import 'package:servicespherehq/core/theme/app_theme.dart';
 import 'package:servicespherehq/core/widgets/hq_ui.dart';
 import 'package:servicespherehq/features/job/widgets/job_inspector_sheet.dart';
@@ -377,101 +382,246 @@ class _PartnerInspectorSheet extends StatefulWidget {
 }
 
 class _PartnerInspectorSheetState extends State<_PartnerInspectorSheet> {
+  final PaymentGatewayService _paymentGateway = PaymentGatewayService();
+  Razorpay? _razorpay;
   bool _busy = false;
+  String? _activeOrderId;
+  double? _pendingRechargeAmount;
 
-  Future<void> _showWalletDialog({required bool isCredit}) async {
+  @override
+  void initState() {
+    super.initState();
+    if (PaymentGatewayService.supportsNativeCheckout) {
+      _razorpay = Razorpay();
+      _razorpay!.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handleRazorpaySuccess);
+      _razorpay!.on(Razorpay.EVENT_PAYMENT_ERROR, _handleRazorpayError);
+      _razorpay!.on(
+        Razorpay.EVENT_EXTERNAL_WALLET,
+        _handleRazorpayExternalWallet,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _razorpay?.clear();
+    super.dispose();
+  }
+
+  Future<void> _handleRazorpaySuccess(PaymentSuccessResponse response) async {
     final c = AdminColors.of(context);
-    final amountController = TextEditingController();
-    final noteController = TextEditingController();
+    final orderId = (response.orderId ?? _activeOrderId ?? '').trim();
+    final paymentId = (response.paymentId ?? '').trim();
+    final signature = (response.signature ?? '').trim();
+    final expectedAmt = _pendingRechargeAmount ?? 0;
 
-    final result = await showDialog<({double amount, String note})>(
+    if (orderId.isEmpty || paymentId.isEmpty || signature.isEmpty) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Incomplete Razorpay response. Check Transactions in Razorpay before retrying.',
+          ),
+          backgroundColor: c.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    if (mounted) setState(() => _busy = true);
+    try {
+      await _paymentGateway.verifyAdminRecharge(
+        orderId: orderId,
+        paymentId: paymentId,
+        signature: signature,
+        targetAgentId: widget.uid,
+      );
+      _activeOrderId = null;
+      _pendingRechargeAmount = null;
+      if (!mounted) return;
+      final amtLabel = expectedAmt > 0
+          ? '₹${expectedAmt.toStringAsFixed(expectedAmt % 1 == 0 ? 0 : 2)} '
+          : 'Wallet recharge ';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${amtLabel}verified via Razorpay & added to partner wallet.',
+          ),
+          backgroundColor: c.emerald,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: c.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _handleRazorpayError(PaymentFailureResponse response) {
+    if (!mounted) return;
+    final c = AdminColors.of(context);
+    setState(() {
+      _busy = false;
+      _activeOrderId = null;
+      _pendingRechargeAmount = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          response.message?.trim().isNotEmpty == true
+              ? response.message!
+              : 'Razorpay payment cancelled.',
+        ),
+        backgroundColor: c.red,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _handleRazorpayExternalWallet(ExternalWalletResponse response) {
+    if (!mounted) return;
+    final c = AdminColors.of(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'External wallet selected: ${response.walletName ?? 'UPI / Wallet'}',
+        ),
+        backgroundColor: c.accentBlue,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _showWalletDialog({
+    required bool isCredit,
+    String partnerName = 'Partner',
+    String partnerPhone = '',
+  }) async {
+    if (isCredit) {
+      unawaited(_paymentGateway.warmUp());
+    }
+
+    final result = await showDialog<
+      ({double amount, String note, bool viaRazorpay})
+    >(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: c.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: Text(
-          isCredit ? 'Add Wallet Credit' : 'Deduct Wallet Balance',
-          style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isCredit
-                  ? 'Amount received via Cash / UPI:'
-                  : 'Adjustment / penalty debit amount:',
-              style: TextStyle(color: c.textSecondary, fontSize: 13),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: amountController,
-              keyboardType: TextInputType.number,
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 20,
-                color: c.textPrimary,
-              ),
-              decoration: InputDecoration(
-                prefixText: '₹ ',
-                filled: true,
-                fillColor: c.surfaceElevated,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: [100, 500, 1000, 2000].map((amt) {
-                return ActionChip(
-                  label: Text('₹$amt'),
-                  onPressed: () => amountController.text = amt.toString(),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: noteController,
-              style: TextStyle(color: c.textPrimary, fontSize: 13.5),
-              decoration: InputDecoration(
-                labelText: 'Note (optional)',
-                hintText: isCredit ? 'Admin Recharge (Cash)' : 'Admin Adjustment',
-                filled: true,
-                fillColor: c.surfaceElevated,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: isCredit ? c.emerald : c.red,
-            ),
-            onPressed: () {
-              final amt = double.tryParse(amountController.text.trim());
-              if (amt != null && amt > 0) {
-                Navigator.pop(
-                  ctx,
-                  (amount: amt, note: noteController.text.trim()),
-                );
-              }
-            },
-            child: Text(isCredit ? 'Add Credit' : 'Deduct'),
-          ),
-        ],
+      builder: (_) => HqWalletActionDialog(
+        isCredit: isCredit,
+        partnerName: partnerName,
+        supportsNativeCheckout: PaymentGatewayService.supportsNativeCheckout,
       ),
     );
 
-    if (result == null) return;
+    if (result == null || !mounted) return;
+
+    if (result.viaRazorpay) {
+      await _startRazorpayWalletRecharge(
+        amount: result.amount,
+        note: result.note,
+        partnerName: partnerName,
+        partnerPhone: partnerPhone,
+      );
+      return;
+    }
+
+    await _applyDirectWalletLedger(
+      amount: result.amount,
+      isCredit: isCredit,
+      note: result.note,
+    );
+  }
+
+  Future<void> _startRazorpayWalletRecharge({
+    required double amount,
+    required String note,
+    required String partnerName,
+    required String partnerPhone,
+  }) async {
+    final c = AdminColors.of(context);
+    if (_razorpay == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Razorpay checkout is only available on Android/iOS builds.',
+          ),
+          backgroundColor: c.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
 
     setState(() => _busy = true);
     try {
-      final delta = isCredit ? result.amount : -result.amount;
-      final desc = result.note.isNotEmpty
-          ? result.note
+      final order = await _paymentGateway.createAdminRechargeOrder(
+        targetAgentId: widget.uid,
+        amount: amount,
+        note: note.isNotEmpty
+            ? note
+            : 'Cash received from $partnerName • HQ Razorpay recharge',
+      );
+
+      _activeOrderId = order.orderId;
+      _pendingRechargeAmount = order.amountRupees;
+
+      final cleanPhone = partnerPhone.replaceAll(RegExp(r'[^0-9]'), '');
+      final options = <String, dynamic>{
+        'key': order.keyId,
+        'amount': order.amountInPaise,
+        'currency': order.currency,
+        'order_id': order.orderId,
+        'name': 'ServiceSphere HQ',
+        'description': 'Partner Wallet Recharge ($partnerName)',
+        'prefill': {
+          'email': HqAccessConfig.founderEmail,
+          if (cleanPhone.length >= 10) 'contact': cleanPhone,
+        },
+        'theme': {'color': '#4F46E5'},
+        'notes': {
+          'purpose': 'admin_agent_recharge',
+          'targetAgentId': widget.uid,
+        },
+      };
+
+      if (mounted) setState(() => _busy = false);
+      _razorpay!.open(options);
+    } catch (e) {
+      _activeOrderId = null;
+      _pendingRechargeAmount = null;
+      if (mounted) {
+        setState(() => _busy = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: c.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _applyDirectWalletLedger({
+    required double amount,
+    required bool isCredit,
+    required String note,
+  }) async {
+    final c = AdminColors.of(context);
+    setState(() => _busy = true);
+    try {
+      final delta = isCredit ? amount : -amount;
+      final desc = note.isNotEmpty
+          ? note
           : (isCredit ? 'Admin Recharge (Cash)' : 'Admin Wallet Adjustment');
 
       await FirebaseFirestore.instance
@@ -480,9 +630,11 @@ class _PartnerInspectorSheetState extends State<_PartnerInspectorSheet> {
           .update({'walletBalance': FieldValue.increment(delta)});
       await FirebaseFirestore.instance.collection('walletTransactions').add({
         'agentId': widget.uid,
-        'amount': result.amount,
+        'amount': amount,
         'type': isCredit ? 'credit' : 'debit',
         'description': desc,
+        'initiatedBy': HqAccessConfig.founderEmail,
+        'source': isCredit ? 'hq_cash_ledger' : 'hq_adjustment',
         'timestamp': FieldValue.serverTimestamp(),
         'status': 'success',
       });
@@ -492,8 +644,8 @@ class _PartnerInspectorSheetState extends State<_PartnerInspectorSheet> {
           SnackBar(
             content: Text(
               isCredit
-                  ? '₹${result.amount.toInt()} credited successfully.'
-                  : '₹${result.amount.toInt()} deducted from wallet.',
+                  ? '₹${amount.toInt()} credited successfully.'
+                  : '₹${amount.toInt()} deducted from wallet.',
             ),
             backgroundColor: isCredit ? c.emerald : c.amber,
             behavior: SnackBarBehavior.floating,
@@ -524,6 +676,12 @@ class _PartnerInspectorSheetState extends State<_PartnerInspectorSheet> {
             'verificationStatus': nextState ? 'verified' : 'suspended',
             if (nextState) 'verifiedAt': FieldValue.serverTimestamp(),
           });
+      unawaited(
+        _paymentGateway.notifyKycUpdated(
+          targetAgentId: widget.uid,
+          verified: nextState,
+        ),
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -701,15 +859,17 @@ class _PartnerInspectorSheetState extends State<_PartnerInspectorSheet> {
                                         ? null
                                         : () => _showWalletDialog(
                                             isCredit: true,
+                                            partnerName: name,
+                                            partnerPhone: phone,
                                           ),
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: c.emerald,
                                     ),
                                     icon: const Icon(
-                                      Icons.add_rounded,
+                                      Icons.account_balance_wallet_rounded,
                                       size: 18,
                                     ),
-                                    label: const Text('Add Credit'),
+                                    label: const Text('Recharge Wallet'),
                                   ),
                                 ),
                                 const SizedBox(width: 10),
@@ -719,6 +879,8 @@ class _PartnerInspectorSheetState extends State<_PartnerInspectorSheet> {
                                         ? null
                                         : () => _showWalletDialog(
                                             isCredit: false,
+                                            partnerName: name,
+                                            partnerPhone: phone,
                                           ),
                                     style: OutlinedButton.styleFrom(
                                       foregroundColor: c.red,
@@ -1004,6 +1166,259 @@ class _DetailLine extends StatelessWidget {
           if (trailing != null) trailing!,
         ],
       ),
+    );
+  }
+}
+
+/// Stateful dialog that owns its `TextEditingController` lifecycle cleanly so
+/// controllers are disposed only after the exit animation finishes.
+class HqWalletActionDialog extends StatefulWidget {
+  final bool isCredit;
+  final String partnerName;
+  final bool supportsNativeCheckout;
+
+  const HqWalletActionDialog({
+    super.key,
+    required this.isCredit,
+    required this.partnerName,
+    required this.supportsNativeCheckout,
+  });
+
+  @override
+  State<HqWalletActionDialog> createState() => _HqWalletActionDialogState();
+}
+
+class _HqWalletActionDialogState extends State<HqWalletActionDialog> {
+  final TextEditingController _amountController = TextEditingController();
+  final TextEditingController _noteController = TextEditingController();
+  late bool _useRazorpay = widget.isCredit && widget.supportsNativeCheckout;
+  String? _dialogError;
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final amt = double.tryParse(_amountController.text.trim());
+    if (amt == null || amt <= 0) {
+      setState(() => _dialogError = 'Enter a valid positive amount.');
+      return;
+    }
+    if (_useRazorpay && (amt < 10 || amt > 100000)) {
+      setState(
+        () => _dialogError =
+            'Razorpay recharge must be between ₹10 and ₹1,00,000.',
+      );
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    Navigator.of(context).pop((
+      amount: amt,
+      note: _noteController.text.trim(),
+      viaRazorpay: _useRazorpay,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AdminColors.of(context);
+    final currentAmt = double.tryParse(_amountController.text.trim());
+    final canLaunchRazorpay = !_useRazorpay || widget.supportsNativeCheckout;
+
+    return AlertDialog(
+      backgroundColor: c.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      title: Text(
+        widget.isCredit ? 'Recharge Partner Wallet' : 'Deduct Wallet Balance',
+        style: TextStyle(fontWeight: FontWeight.w800, color: c.textPrimary),
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.isCredit
+                  ? 'Collect cash from ${widget.partnerName} and add funds via your UPI app (Razorpay) or Cash Ledger.'
+                  : 'Adjustment / penalty debit amount for ${widget.partnerName}:',
+              style: TextStyle(color: c.textSecondary, fontSize: 13),
+            ),
+            if (widget.isCredit) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      selected: _useRazorpay,
+                      label: const Text('Razorpay (UPI)'),
+                      avatar: Icon(
+                        Icons.qr_code_scanner_rounded,
+                        size: 16,
+                        color: _useRazorpay ? Colors.white : c.accentBlue,
+                      ),
+                      selectedColor: c.indigo,
+                      labelStyle: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        color: _useRazorpay ? Colors.white : c.textPrimary,
+                      ),
+                      onSelected: (_) => setState(() {
+                        _useRazorpay = true;
+                        _dialogError = null;
+                      }),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      selected: !_useRazorpay,
+                      label: const Text('Cash Ledger'),
+                      avatar: Icon(
+                        Icons.payments_outlined,
+                        size: 16,
+                        color: !_useRazorpay ? Colors.white : c.emerald,
+                      ),
+                      selectedColor: c.emerald,
+                      labelStyle: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        color: !_useRazorpay ? Colors.white : c.textPrimary,
+                      ),
+                      onSelected: (_) => setState(() {
+                        _useRazorpay = false;
+                        _dialogError = null;
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+              if (_useRazorpay && !widget.supportsNativeCheckout) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: c.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: c.amber.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    'Razorpay UPI Checkout works on Android/iOS HQ app. Switch to Cash Ledger on Web/Desktop.',
+                    style: TextStyle(
+                      color: c.amber,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _amountController,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() => _dialogError = null),
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontSize: 22,
+                color: c.textPrimary,
+              ),
+              decoration: InputDecoration(
+                prefixText: '₹ ',
+                hintText: '500',
+                filled: true,
+                fillColor: c.surfaceElevated,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [100, 500, 1000, 2000, 5000].map((amt) {
+                final isSelected = currentAmt == amt.toDouble();
+                return ActionChip(
+                  backgroundColor: isSelected
+                      ? (_useRazorpay ? c.indigo : c.emerald)
+                          .withValues(alpha: 0.18)
+                      : c.surfaceElevated,
+                  side: BorderSide(
+                    color: isSelected
+                        ? (_useRazorpay ? c.indigo : c.emerald)
+                        : c.border,
+                  ),
+                  label: Text(
+                    '₹$amt',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: isSelected
+                          ? (_useRazorpay ? c.indigo : c.emerald)
+                          : c.textPrimary,
+                    ),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _amountController.text = amt.toString();
+                      _dialogError = null;
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _noteController,
+              style: TextStyle(color: c.textPrimary, fontSize: 13.5),
+              decoration: InputDecoration(
+                labelText: 'Note (optional)',
+                hintText: _useRazorpay
+                    ? 'Cash received • HQ Razorpay recharge'
+                    : (widget.isCredit
+                        ? 'Admin Recharge (Cash)'
+                        : 'Admin Adjustment'),
+                filled: true,
+                fillColor: c.surfaceElevated,
+              ),
+            ),
+            if (_dialogError != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _dialogError!,
+                style: TextStyle(
+                  color: c.red,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            Navigator.of(context).pop();
+          },
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: !widget.isCredit
+                ? c.red
+                : (_useRazorpay ? c.indigo : c.emerald),
+          ),
+          onPressed: canLaunchRazorpay ? _submit : null,
+          child: Text(
+            !widget.isCredit
+                ? 'Deduct'
+                : (_useRazorpay ? 'Add Money' : 'Credit Ledger'),
+          ),
+        ),
+      ],
     );
   }
 }

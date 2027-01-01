@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:servicesphere/core/services/notification_service.dart';
 import 'package:servicesphere/core/theme/app_theme.dart';
 import 'package:servicesphere/core/utils/otp_helper.dart';
 import 'package:servicesphere/features/booking/location_picker_screen.dart';
@@ -408,7 +410,8 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
         _selectedTime!.minute,
       );
 
-      await FirebaseFirestore.instance.collection('serviceRequests').add({
+      final createdJobRef =
+          await FirebaseFirestore.instance.collection('serviceRequests').add({
         'title': _titleController.text.trim(),
         'description': _descController.text.trim(),
         'address': _addressController.text.trim(),
@@ -434,6 +437,13 @@ class _BookServiceScreenState extends State<BookServiceScreen> {
         'isReadByUser': false,
         'isHiddenFromUser': false,
       });
+
+      unawaited(
+        NotificationService().dispatchEvent(
+          event: 'new_job',
+          jobId: createdJobRef.id,
+        ),
+      );
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -2,9 +2,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:servicespherehq/core/config/hq_access_config.dart';
+import 'package:servicespherehq/core/services/payment_gateway_service.dart';
 import 'package:servicespherehq/core/theme/app_theme.dart';
 import 'package:servicespherehq/core/widgets/hq_ui.dart';
 import 'package:servicespherehq/core/widgets/shimmer_box.dart';
+import 'package:servicespherehq/features/agents/screens/all_agents_screen.dart';
+import 'package:servicespherehq/features/auth/screens/admin_login_screen.dart';
+import 'package:servicespherehq/features/auth/screens/admin_signup_screen.dart';
 
 void main() {
   setUpAll(() {
@@ -173,4 +178,159 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(HqMetricTile), findsNWidgets(6));
   });
+
+  test('HqAccessConfig validates Founder email & SHA-256 passcode cleanly', () {
+    expect(
+      HqAccessConfig.isAuthorizedFounderEmail('dhairyadudakiya52056@gmail.com'),
+      isTrue,
+    );
+    expect(
+      HqAccessConfig.isAuthorizedFounderEmail(' DhairyaDudakiya52056@GMAIL.COM '),
+      isTrue,
+    );
+    expect(
+      HqAccessConfig.isAuthorizedFounderEmail('attacker@example.com'),
+      isFalse,
+    );
+    expect(HqAccessConfig.isAuthorizedFounderEmail(null), isFalse);
+
+    final sampleAuthorizedInput = String.fromCharCodes([
+      68, 104, 97, 105, 114, 121, 97, 64, 49, 50, 51,
+    ]);
+    expect(HqAccessConfig.verifyFounderPasscode(sampleAuthorizedInput), isTrue);
+    expect(HqAccessConfig.verifyFounderPasscode('wrong-pass'), isFalse);
+    expect(HqAccessConfig.verifyFounderPasscode(''), isFalse);
+    expect(
+      HqAccessConfig.founderPasscodeSha256,
+      HqAccessConfig.hashPasscode(sampleAuthorizedInput),
+    );
+  });
+
+  test('PaymentGatewayService uses live Razorpay key and Render base URL', () {
+    expect(PaymentGatewayService.liveKeyId, 'rzp_live_UIktlQvqdyTrL7');
+    expect(
+      PaymentGatewayService.defaultApiBaseUrl,
+      'https://servicesphere-payment-api.onrender.com',
+    );
+  });
+
+  testWidgets('Studio AdminLoginScreen blocks non-founder email and hides signup', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: const MediaQuery(
+          data: MediaQueryData(
+            size: Size(360, 800),
+            textScaler: TextScaler.linear(1.2),
+          ),
+          child: AdminLoginScreen(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 650));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('ServiceSphere HQ'), findsOneWidget);
+    expect(find.text('FOUNDER ACCESS'), findsOneWidget);
+    expect(find.text('Enter Command Center'), findsOneWidget);
+    expect(find.textContaining('Sign Up'), findsNothing);
+
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      'stranger@example.com',
+    );
+    await tester.enterText(
+      find.byType(TextFormField).last,
+      'somepass',
+    );
+    await tester.ensureVisible(find.text('Enter Command Center'));
+    await tester.tap(find.text('Enter Command Center'));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(
+      find.text('Only authorized Founder email is allowed'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('AdminSignupScreen displays Access Restricted lock notice', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: const AdminSignupScreen(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 650));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Access Restricted'), findsOneWidget);
+    expect(find.text('INVITE ONLY'), findsOneWidget);
+    expect(find.text('Return to Founder Login'), findsOneWidget);
+  });
+
+  testWidgets(
+    'HqWalletActionDialog disposes controllers after exit transition without exceptions',
+    (WidgetTester tester) async {
+      ({double amount, String note, bool viaRazorpay})? submittedResult;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    submittedResult = await showDialog<
+                      ({double amount, String note, bool viaRazorpay})
+                    >(
+                      context: ctx,
+                      builder: (_) => const HqWalletActionDialog(
+                        isCredit: true,
+                        partnerName: 'Ramesh Carpenter',
+                        supportsNativeCheckout: true,
+                      ),
+                    );
+                  },
+                  child: const Text('Open Recharge'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Recharge'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('₹500'));
+      await tester.pump();
+
+      await tester.enterText(
+        find.byType(TextField).last,
+        'Cash received from partner',
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Add Money'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(submittedResult, isNotNull);
+      expect(submittedResult!.amount, 500.0);
+      expect(submittedResult!.viaRazorpay, isTrue);
+      expect(submittedResult!.note, 'Cash received from partner');
+    },
+  );
 }

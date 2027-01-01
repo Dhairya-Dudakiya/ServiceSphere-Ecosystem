@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
 
 // --- FEATURE IMPORTS ---
 import 'package:servicesphere/core/services/notification_service.dart';
@@ -15,6 +13,8 @@ import 'package:servicesphere/features/booking/book_service_screen.dart';
 import 'package:servicesphere/features/home/models/service_category_model.dart';
 import 'package:servicesphere/features/home/screens/agent_list_screen.dart';
 import 'package:servicesphere/features/home/screens/all_categories_screen.dart';
+import 'package:servicesphere/features/jobs/models/job_bill_helper.dart';
+import 'package:servicesphere/features/jobs/screens/booking_checkout_screen.dart';
 import 'package:servicesphere/features/jobs/screens/my_bookings_screen.dart';
 import 'package:servicesphere/features/jobs/widgets/booking_card.dart';
 import 'package:servicesphere/features/notification/notification_screen.dart';
@@ -39,214 +39,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final Map<String, String> _previousStatuses = {};
   final Map<String, int> _previousQuoteCounts = {};
   final Map<String, String> _previousPaymentStatuses = {};
+  final Map<String, int> _previousExtraCounts = {};
   StreamSubscription? _jobListener;
+  DateTime _lastResumedAt = DateTime.now();
 
-  late final Razorpay _razorpay;
-  String? _processingPaymentJobId;
-  bool _checkoutWentToBackground = false;
-  Timer? _checkoutWatchdogTimer;
-
-  static const String _razorpayKey = 'rzp_test_SgeGtd2j5DHeOf';
+  bool get _isForegroundReady {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return false;
+    return DateTime.now().difference(_lastResumedAt) >=
+        const Duration(seconds: 3);
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _razorpay = Razorpay();
-    _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
-    _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
-    _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
-
     _searchController.addListener(_onSearchChanged);
     _listenForJobUpdates();
     _checkAndShowWelcome();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _lastResumedAt = DateTime.now();
+      NotificationService().syncToken();
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _checkoutWatchdogTimer?.cancel();
-    _razorpay.clear();
     _searchController.removeListener(_onSearchChanged);
     _searchController.dispose();
     _scrollController.dispose();
     _jobListener?.cancel();
     super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_processingPaymentJobId == null) return;
-
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      _checkoutWentToBackground = true;
-      _checkoutWatchdogTimer?.cancel();
-    } else if (state == AppLifecycleState.resumed &&
-        _checkoutWentToBackground) {
-      _checkoutWatchdogTimer?.cancel();
-      _checkoutWatchdogTimer = Timer(const Duration(seconds: 2), () {
-        if (mounted && _processingPaymentJobId != null) {
-          setState(() {
-            _processingPaymentJobId = null;
-            _checkoutWentToBackground = false;
-          });
-        }
-      });
-    }
-  }
-
-  void _clearPaymentState() {
-    _checkoutWatchdogTimer?.cancel();
-    _checkoutWentToBackground = false;
-    if (mounted) {
-      setState(() => _processingPaymentJobId = null);
-    } else {
-      _processingPaymentJobId = null;
-    }
-  }
-
-  void _startOnlinePayment({
-    required String jobId,
-    required String title,
-    required double price,
-  }) {
-    if (_processingPaymentJobId != null) return;
-
-    final int amountInPaise = (price * 100).round();
-    if (amountInPaise < 100) {
-      _showStatusSnackBar(
-        message: 'Invalid payment amount (minimum ₹1).',
-        color: Colors.red,
-        icon: Icons.error_outline_rounded,
-      );
-      return;
-    }
-
-    if (kIsWeb ||
-        (defaultTargetPlatform != TargetPlatform.android &&
-            defaultTargetPlatform != TargetPlatform.iOS)) {
-      _showStatusSnackBar(
-        message: 'Online Razorpay checkout is only supported on Android/iOS.',
-        color: Colors.orange,
-        icon: Icons.info_outline_rounded,
-      );
-      return;
-    }
-
-    final rawPhone = FirebaseAuth.instance.currentUser?.phoneNumber?.trim();
-    final rawEmail = FirebaseAuth.instance.currentUser?.email?.trim();
-    final String userPhone =
-        (rawPhone != null && rawPhone.isNotEmpty) ? rawPhone : '9999999999';
-    final String userEmail = (rawEmail != null && rawEmail.isNotEmpty)
-        ? rawEmail
-        : 'customer@servicesphere.com';
-    final String descriptionTitle =
-        title.trim().isNotEmpty ? title.trim() : 'Service Booking';
-
-    setState(() {
-      _processingPaymentJobId = jobId;
-      _checkoutWentToBackground = false;
-    });
-
-    _checkoutWatchdogTimer?.cancel();
-    _checkoutWatchdogTimer = Timer(const Duration(seconds: 6), () {
-      if (mounted &&
-          _processingPaymentJobId == jobId &&
-          !_checkoutWentToBackground) {
-        _clearPaymentState();
-        _showStatusSnackBar(
-          message: 'Could not open payment gateway. Please try again.',
-          color: Colors.red,
-          icon: Icons.error_outline_rounded,
-        );
-      }
-    });
-
-    final options = <String, dynamic>{
-      'key': _razorpayKey,
-      'amount': amountInPaise,
-      'currency': 'INR',
-      'name': 'ServiceSphere',
-      'description': 'Payment for $descriptionTitle',
-      'timeout': 120,
-      'theme': {'color': '#0F172A'},
-      'prefill': {'contact': userPhone, 'email': userEmail},
-      'retry': {'enabled': true, 'max_count': 1},
-      'modal': {'confirm_close': true, 'animation': true},
-      'notes': {'jobId': jobId},
-    };
-
-    try {
-      _razorpay.open(options);
-    } catch (e) {
-      debugPrint('Error opening Razorpay: $e');
-      _clearPaymentState();
-      if (mounted) {
-        _showStatusSnackBar(
-          message: 'Could not launch payment gateway: $e',
-          color: Colors.red,
-          icon: Icons.error_outline_rounded,
-        );
-      }
-    }
-  }
-
-  Future<void> _handlePaymentSuccess(PaymentSuccessResponse response) async {
-    final jobId = _processingPaymentJobId;
-    _clearPaymentState();
-    if (jobId == null) return;
-
-    try {
-      await FirebaseFirestore.instance
-          .collection('serviceRequests')
-          .doc(jobId)
-          .update({
-        'paymentStatus': 'paid',
-        'paymentMethod': 'online',
-        'razorpayPaymentId': response.paymentId ?? '',
-      });
-      if (mounted) {
-        _showStatusSnackBar(
-          message: 'Payment Successful!',
-          color: Colors.green,
-          icon: Icons.check_circle_rounded,
-        );
-      }
-    } catch (e) {
-      debugPrint('Error updating payment status: $e');
-      if (mounted) {
-        _showStatusSnackBar(
-          message:
-              'Payment captured (${response.paymentId ?? ''}), updating status failed. Please refresh.',
-          color: Colors.orange,
-          icon: Icons.warning_amber_rounded,
-        );
-      }
-    }
-  }
-
-  void _handlePaymentError(PaymentFailureResponse response) {
-    _clearPaymentState();
-    if (!mounted) return;
-    final msg = (response.message != null && response.message!.trim().isNotEmpty)
-        ? response.message!.trim()
-        : 'Payment cancelled or failed.';
-    _showStatusSnackBar(
-      message: 'Payment Failed: $msg',
-      color: Colors.red,
-      icon: Icons.error_outline_rounded,
-    );
-  }
-
-  void _handleExternalWallet(ExternalWalletResponse response) {
-    _clearPaymentState();
-    if (!mounted) return;
-    _showStatusSnackBar(
-      message: 'External Wallet Selected: ${response.walletName ?? 'Wallet'}',
-      color: Colors.blue,
-      icon: Icons.account_balance_wallet_rounded,
-    );
   }
 
   void _onSearchChanged() {
@@ -313,11 +141,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final int newQuoteCount = (data['quoteCount'] as num?)?.toInt() ?? 0;
         final String newPaymentStatus =
             (data['paymentStatus'] ?? 'pending').toString();
+        final int newExtraCount =
+            ((data['extraWorkItems'] as List?) ?? const []).length;
 
         if (change.type == DocumentChangeType.added) {
           _previousStatuses[jobId] = newStatus;
           _previousQuoteCounts[jobId] = newQuoteCount;
           _previousPaymentStatuses[jobId] = newPaymentStatus;
+          _previousExtraCounts[jobId] = newExtraCount;
           continue;
         }
         if (change.type != DocumentChangeType.modified) continue;
@@ -328,18 +159,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _previousQuoteCounts[jobId] ?? newQuoteCount;
         final String? previousPaymentStatus =
             _previousPaymentStatuses[jobId];
+        final int previousExtraCount =
+            _previousExtraCounts[jobId] ?? newExtraCount;
 
-        if (newQuoteCount > previousQuoteCount) {
+        if (newExtraCount > previousExtraCount && newPaymentStatus != 'paid') {
+          _showStatusSnackBar(
+            message: "Extra work requested for '$title' — review in Checkout",
+            color: Colors.amber.shade800,
+            icon: Icons.add_task_rounded,
+          );
+          if (_isForegroundReady) {
+            NotificationService().showSystemAlert(
+              title: 'Extra Work Approval Needed',
+              body:
+                  "Partner logged extra work on '$title'. Tap to review and approve.",
+              jobId: jobId,
+              dedupKey: '$jobId|extra_work_added',
+            );
+          }
+        } else if (newQuoteCount > previousQuoteCount) {
           _showStatusSnackBar(
             message: "New quote received for '$title'",
             color: Colors.indigo,
-            icon: Icons.attach_money,
+            icon: Icons.currency_rupee_rounded,
           );
-          NotificationService().showSystemAlert(
-            title: 'New Quote Received!',
-            body: "An agent submitted a quote for '$title'. Tap to review.",
-            jobId: jobId,
-          );
+          if (_isForegroundReady) {
+            NotificationService().showSystemAlert(
+              title: 'New Quote Received!',
+              body: "An agent submitted a quote for '$title'. Tap to review.",
+              jobId: jobId,
+              dedupKey: '$jobId|new_quote',
+            );
+          }
         } else if (previousStatus != null && previousStatus != newStatus) {
           if (newStatus == 'accepted') {
             _showStatusSnackBar(
@@ -347,40 +198,52 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               color: Colors.green,
               icon: Icons.check_circle,
             );
-            NotificationService().showSystemAlert(
-              title: 'Agent Assigned!',
-              body:
-                  "${data['agentName'] ?? 'An agent'} is confirmed for '$title'.",
-              jobId: jobId,
-            );
+            if (_isForegroundReady) {
+              NotificationService().showSystemAlert(
+                title: 'Agent Assigned!',
+                body:
+                    "${data['agentName'] ?? 'An agent'} is confirmed for '$title'.",
+                jobId: jobId,
+                dedupKey: '$jobId|quote_accepted',
+              );
+            }
           } else if (newStatus == 'pending_approval') {
             _showStatusSnackBar(
               message: "New quote received for '$title'",
               color: Colors.indigo,
               icon: Icons.attach_money,
             );
-            NotificationService().showSystemAlert(
-              title: 'New Quote Received!',
-              body: "Check '$title' to accept or decline the quote.",
-              jobId: jobId,
-            );
+            if (_isForegroundReady) {
+              NotificationService().showSystemAlert(
+                title: 'New Quote Received!',
+                body: "Check '$title' to accept or decline the quote.",
+                jobId: jobId,
+                dedupKey: '$jobId|new_quote',
+              );
+            }
           } else if (newStatus == 'in_progress') {
-            NotificationService().showSystemAlert(
-              title: 'Service Started',
-              body: "Work on '$title' has begun.",
-              jobId: jobId,
-            );
+            if (_isForegroundReady) {
+              NotificationService().showSystemAlert(
+                title: 'Service Started',
+                body: "Work on '$title' has begun.",
+                jobId: jobId,
+                dedupKey: '$jobId|job_started',
+              );
+            }
           } else if (newStatus == 'completed') {
             _showStatusSnackBar(
               message: "Job completed: '$title'",
               color: Colors.teal,
               icon: Icons.task_alt_rounded,
             );
-            NotificationService().showSystemAlert(
-              title: 'Job Completed!',
-              body: "Your service '$title' is complete. Please rate your agent!",
-              jobId: jobId,
-            );
+            if (_isForegroundReady) {
+              NotificationService().showSystemAlert(
+                title: 'Job Completed!',
+                body: "Your service '$title' is complete. Please rate your agent!",
+                jobId: jobId,
+                dedupKey: '$jobId|job_completed',
+              );
+            }
           }
         } else if (previousPaymentStatus != null &&
             previousPaymentStatus != 'pending_payment' &&
@@ -390,16 +253,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             color: Colors.teal,
             icon: Icons.payments_rounded,
           );
-          NotificationService().showSystemAlert(
-            title: 'Payment Requested',
-            body: "The agent finished '$title'. Tap to pay now.",
-            jobId: jobId,
-          );
+          if (_isForegroundReady) {
+            NotificationService().showSystemAlert(
+              title: 'Payment Requested',
+              body: "The agent finished '$title'. Tap to pay now.",
+              jobId: jobId,
+              dedupKey: '$jobId|payment_requested',
+            );
+          }
         }
 
         _previousStatuses[jobId] = newStatus;
         _previousQuoteCounts[jobId] = newQuoteCount;
         _previousPaymentStatuses[jobId] = newPaymentStatus;
+        _previousExtraCounts[jobId] = newExtraCount;
       }
     });
   }
@@ -459,10 +326,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     final pages = [
       _buildExploreTab(c),
-      MyBookingsScreen(
+      const MyBookingsScreen(
         showBackButton: false,
-        processingPaymentJobId: _processingPaymentJobId,
-        onPayOnline: _startOnlinePayment,
       ),
       const AgentListScreen(showBackButton: false),
       const ProfileScreen(showBackButton: false),
@@ -851,8 +716,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             _ActiveBookingsSliver(
               userId: _user?.uid,
-              processingPaymentJobId: _processingPaymentJobId,
-              onPayOnline: _startOnlinePayment,
               onOpenHistory: () => _switchTab(1),
             ),
           ],
@@ -934,8 +797,10 @@ class _PriorityActionBanner extends StatelessWidget {
           final paymentStatus =
               (data['paymentStatus'] ?? 'pending').toString();
           final quotes = (data['quoteCount'] as num?)?.toInt() ?? 0;
+          final bill = JobBillBreakdown.fromJobMap(data);
           if (status == 'completed' || status == 'cancelled') continue;
-          if (paymentStatus == 'pending_payment' ||
+          if (bill.hasPendingApprovals ||
+              paymentStatus == 'pending_payment' ||
               status == 'pending_approval' ||
               status == 'accepted' ||
               status == 'in_progress' ||
@@ -950,19 +815,44 @@ class _PriorityActionBanner extends StatelessWidget {
         final title = (data['title'] ?? 'Service').toString();
         final status = (data['status'] ?? '').toString();
         final paymentStatus = (data['paymentStatus'] ?? '').toString();
-        final price = (data['price'] ?? 0).toDouble();
+        final bill = JobBillBreakdown.fromJobMap(data);
         final quoteCount = (data['quoteCount'] as num?)?.toInt() ?? 0;
 
         late final String eyebrow;
         late final String cta;
         late final Color accent;
         late final IconData icon;
+        VoidCallback tapAction = onTap;
 
-        if (status == 'in_progress' && paymentStatus == 'pending_payment') {
+        if (bill.hasPendingApprovals && paymentStatus != 'paid') {
+          eyebrow = 'APPROVAL NEEDED';
+          cta = 'Review +₹${bill.pendingExtraTotal.toStringAsFixed(0)} extra work';
+          accent = colors.amber;
+          icon = Icons.add_task_rounded;
+          tapAction = () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => BookingCheckoutScreen(
+                jobId: urgent!.id,
+                initialData: data,
+              ),
+            ),
+          );
+        } else if (status == 'in_progress' &&
+            paymentStatus == 'pending_payment') {
           eyebrow = 'PAYMENT DUE';
-          cta = 'Pay ₹${price.toStringAsFixed(0)} now';
+          cta = 'Review bill & pay ₹${bill.grandTotal.toStringAsFixed(0)}';
           accent = colors.teal;
           icon = Icons.payments_rounded;
+          tapAction = () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => BookingCheckoutScreen(
+                jobId: urgent!.id,
+                initialData: data,
+              ),
+            ),
+          );
         } else if (status == 'in_progress' && paymentStatus == 'paid') {
           eyebrow = 'PAYMENT VERIFIED';
           cta = 'View Completion Code';
@@ -993,7 +883,7 @@ class _PriorityActionBanner extends StatelessWidget {
             color: accent.withValues(alpha: colors.isDark ? 0.16 : 0.08),
             borderRadius: BorderRadius.circular(16),
             child: InkWell(
-              onTap: onTap,
+              onTap: tapAction,
               borderRadius: BorderRadius.circular(16),
               child: Container(
                 padding: const EdgeInsets.all(14),
@@ -1404,18 +1294,10 @@ class _ServiceCard extends StatelessWidget {
 
 class _ActiveBookingsSliver extends StatelessWidget {
   final String? userId;
-  final String? processingPaymentJobId;
-  final void Function({
-    required String jobId,
-    required String title,
-    required double price,
-  }) onPayOnline;
   final VoidCallback onOpenHistory;
 
   const _ActiveBookingsSliver({
     required this.userId,
-    required this.processingPaymentJobId,
-    required this.onPayOnline,
     required this.onOpenHistory,
   });
 
@@ -1483,19 +1365,12 @@ class _ActiveBookingsSliver extends StatelessWidget {
             (context, index) {
               final doc = docs[index];
               final data = doc.data() as Map<String, dynamic>;
-              final title = (data['title'] ?? 'Service').toString();
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: BookingCard(
                   key: ValueKey(doc.id),
                   data: data,
                   jobId: doc.id,
-                  isProcessingPayment: processingPaymentJobId == doc.id,
-                  onPayOnline: (price) => onPayOnline(
-                    jobId: doc.id,
-                    title: title,
-                    price: price,
-                  ),
                 ),
               );
             },
